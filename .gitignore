@@ -1,0 +1,49 @@
+# Secrets, Battle.net OAuth credentials, and local tokens (never commit)
+.env
+.env.*
+!.env.example
+secrets/
+credentials/
+tokens/
+*secret*
+*token*
+*credentials*.json
+*.pem
+*.key
+
+# Local data, AH snapshots, WoW SavedVariables exports, and databases
+data/
+private/
+snapshots/
+exports/
+savedvariables/
+cache/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.duckdb
+*.parquet
+*.sql
+*.dump
+*.lua.bak
+
+# Language & build artifacts
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
+dist/
+build/
+target/
+
+# OS & editor files
+*.log
+.DS_Store
+Thumbs.db
+*.local
