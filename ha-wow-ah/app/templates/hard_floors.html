@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block content %}
+<h1>Hard Floors &amp; Deterministic Shuffles</h1>
+<div class="card">
+  <h2>Active Risk-Free &amp; Deterministic Opportunities</h2>
+  <p class="muted">Items listed below NPC vendor price have <strong>zero market risk</strong> and <strong>0% AH cut</strong>. Deterministic shuffles convert cheap inputs into guaranteed vendor value or Tier-1 proven outputs.</p>
+  {{ m.opportunity_table(floors, base, "No below-vendor listings or profitable shuffles right now.") }}
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <h2>Add Deterministic Shuffle Rule</h2>
+    <form method="post" action="{{ base }}/hard-floors/rules">
+      <div class="grid-2">
+        <div class="field"><label>Slug</label><input type="text" name="slug" required placeholder="silk-bracer-vendor"></div>
+        <div class="field"><label>Name</label><input type="text" name="name" required placeholder="Weavercloth Bracer Vendor Shuffle"></div>
+        <div class="field">
+          <label>Rule Type</label>
+          <select name="rule_type">
+            <option value="vendor_craft">vendor_craft (NPC vendor floor)</option>
+            <option value="guaranteed_conversion">guaranteed_conversion (Tier-1 output)</option>
+          </select>
+        </div>
+        <div class="field"><label>Input Item ID</label><input type="number" name="input_item_id" required></div>
+        <div class="field"><label>Input Qty</label><input type="number" name="input_qty" required value="5"></div>
+        <div class="field"><label>Fixed Vendor Value (g)</label><input type="text" name="fixed_vendor_gold" placeholder="e.g. 42.5"></div>
+        <div class="field"><label>Output Item ID (conversion only)</label><input type="text" name="output_item_id" placeholder="optional"></div>
+        <div class="field"><label>Output Qty</label><input type="number" step="0.1" name="output_qty" value="1.0"></div>
+        <div class="field"><label>Extra Vendor Mat Cost (g)</label><input type="number" step="0.1" name="extra_cost_gold" value="0"></div>
+        <div class="field"><label>Notes</label><input type="text" name="notes" placeholder="Optional note"></div>
+      </div>
+      <div style="margin-top:0.8rem;"><button type="submit">Save Shuffle Rule</button></div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Configured Shuffle Rules ({{ rules | length }})</h2>
+    {% if not rules %}
+      <p class="muted">No shuffle rules configured yet.</p>
+    {% else %}
+      <table>
+        <thead><tr><th>Rule</th><th>Type</th><th>Input -> Output</th><th></th></tr></thead>
+        <tbody>
+          {% for r in rules %}
+            <tr>
+              <td><strong>{{ r.name }}</strong><div class="range-sub mono">{{ r.slug }}</div></td>
+              <td>{{ r.rule_type }}</td>
+              <td>{{ r.input_qty }}× #{{ r.input_item_id }} -> {% if r.fixed_vendor_copper %}Vendor {{ r.fixed_vendor_copper | gold }}{% else %}{{ r.output_qty }}× #{{ r.output_item_id }}{% endif %}</td>
+              <td class="num">
+                <form method="post" action="{{ base }}/hard-floors/rules/{{ r.slug }}/delete">
+                  <button type="submit" class="danger">Delete</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

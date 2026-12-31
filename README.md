@@ -1,67 +1,87 @@
 # ha-wow-ah
 
-A **Home Assistant App (Add-on)** that ingests **World of Warcraft Auction House** data, cross-references it against your own WoW characters, exposes structured market & character data to **AI agents**, and generates actionable recommendations on what to do next to maximize Auction House gold making.
-
-> **Handoff Note for Next Conversation:** This repository is initialized as a public workspace ready for a specialized conversation to design and implement the app. Start with the **Kickoff Checklist** below to confirm realm/version details, storage, and agent integration before coding.
+A **Home Assistant App (Add-on)** that continuously downloads **World of Warcraft Retail EU** Auction House snapshots (region-wide commodities + all EU connected realms), diffs them in-flight to isolate **manipulation-resistant sale signals**, stores compact statistical time-series in your existing Home Assistant **PostgreSQL / TimescaleDB** server (`wow_ah` database), and computes **range-valued casual gold-making opportunities** across an Ingress Web UI (`:8109`) and a read-only Agent REST + MCP API (`:8180`).
 
 ---
 
-## Goals & Architecture
+## Anti-Manipulation & Statistical Philosophy
 
-1. **Home Assistant App (Add-on)**
-   - Installable and configurable via Home Assistant (custom App repository: `repository.yaml`, `config.yaml`, `Dockerfile`, Ingress web UI, and optional HA sensors/notifications for high-value opportunities or price spikes).
-   - Scheduled hourly polling aligned with Blizzard's Auction House snapshot cadence (`If-Modified-Since` / `Last-Modified` aware to avoid redundant fetches).
+Most WoW AH tools compress prices into single-point averages (`DBMarket`) that are trivially spoofed by posting one 10M gold listing or running cancel-scan loops. `ha-wow-ah` enforces two hard rules:
 
-2. **Auction House & Game Data Ingestion**
-   - Uses Blizzard's official **Battle.net Game Data API** (OAuth2 Client Credentials, read-only):
-     - **Region-wide Commodities** (`/data/wow/auctions/commodities`) — reagents, consumables, crafting materials.
-     - **Connected-Realm Auctions** (`/data/wow/connected-realm/{id}/auctions`) — gear, BoEs, mounts, battle pets, recipes.
-     - **Static Item & Profession Metadata** — item names, quality/craft tiers (ranks), crafting recipes, reagent lists, and icons.
-   - Persists time-series price history (min buyout, median/VWAP, market depth/quantity walls, hourly/daily rolling trends, and volatility).
+1. **Every number is a range with uncertainty, never a bare point:**
+   - Full quantile distributions: `min`, `p10`, `p25`, `p50 (median)`, `p75`, `p90`, `max`, `IQR`, `MAD`, and `10% trimmed mean`.
+   - **Distribution-free 95% confidence interval for the median** (exact binomial order-statistics for `n <= 20`, normal approximation above) so small sample sizes automatically display wide, honest intervals.
+   - **Depth-weighted acquisition costs** (`cost_buy_10`, `cost_buy_100`, `cost_buy_1000`) and **top-of-book Herfindahl concentration (HHI)** so 1-unit bait listings or single-seller walls cannot fake profits.
+   - Explicit machine-readable `manipulation_flags` (`low_sample_size`, `no_proven_sales`, `thin_depth`, `high_spread`, `possible_reset_spike`, `high_concentration`, `cancel_repost_heavy`, `sparse_realm_coverage`, `high_deposit_risk`, `wide_confidence_interval`).
 
-3. **Character Cross-Referencing**
-   - **Battle.net Profile API** (OAuth2 user auth, read-only) for account characters, realms, professions, and learned recipes.
-   - **Optional In-Game Companion Sync** (e.g., syncing `SavedVariables` from addons like *TradeSkillMaster*, *CraftSim*, *Syndicator/Bagnon*, or a lightweight custom companion addon) for data Blizzard's web API does not expose:
-     - Exact bags, reagent bank, Warband bank, and mailbox stock
-     - Active auctions, cancel/undercut state, and realized sale ledger
-     - Profession specialization knowledge points, skill, multicraft, resourcefulness, and concentration
-
-4. **Agent Interface & AI Gold-Making Advisor**
-   - Exposes structured query tools (e.g., **MCP server** and/or **HTTP/JSON API** + SQL views) so AI agents can analyze:
-     - **Crafting profitability:** reagent cost vs. finished good price across quality ranks, factoring in the 5% AH cut, multicraft/resourcefulness procs, and concentration value.
-     - **Flip / reset opportunities:** items priced significantly below rolling historical averages or thin market walls.
-     - **Character-aware action plans:** prioritizes what *your specific characters* can craft, restock, buy, or post right now given learned recipes, current inventory, and available concentration/cooldowns.
-   - Surfaces prioritized "what to do next" recommendations in the HA Ingress UI, HA notifications, and/or interactive agent sessions.
+2. **Strict Sale Evidence Hierarchy (never conflated):**
+   - **`HARD FLOOR`**: Guaranteed mathematical profit (AH buyout < NPC vendor `sell_price_copper`, or deterministic vendor-craft shuffle). Zero market risk, 0% AH fee.
+   - **`T1 PROVEN` (`tier1_proven_partial`)**: **100% proven real sale** on EU commodities. Detected when the exact same `auction_id` persists across consecutive hourly snapshots with `0 < curr_qty < prev_qty`. Because WoW does not allow partial auction cancellations, this quantity delta is guaranteed sold at `unit_price`.
+   - **`T2 CLEARING` (`tier2_clearing_implied`)**: Non-expired (`LONG`/`VERY_LONG`) commodity listing that vanished strictly below an item's `T1 PROVEN` partial-fill price in the same hour (strict cheapest-first buying rule). Tracked separately for transparency.
+   - **`T3 INFERRED` (`tier3_inferred_disappearance`)**: Non-expired (`LONG`/`VERY_LONG`) disappearance after greedy 1-to-1 cancel-repost filtering. Used for non-stackable connected-realm items (mounts, pets, BoEs, recipes) where partial-stack proof cannot exist — confidence is strictly capped and displayed with a 95% Wilson CI and cancel-repost ratio.
+   - **`T4 EXPIRED`**: `SHORT`/`MEDIUM` vanishings are strictly excluded from all sale estimates.
 
 ---
 
-## Privacy & Compliance
+## Casual Gold-Making Strategies
 
-- **Public Repo / Private Secrets:** Code is public and MIT-licensed; Battle.net API credentials (`client_id`/`client_secret`), OAuth tokens, character exports, and local databases must never be committed (excluded via `.gitignore`).
-- **Blizzard ToS Compliance:** Strictly **read-only** API ingestion and **advisory** AI recommendations — zero in-game automation or botting.
+1. **Hard Floors & Deterministic Shuffles** — Below-vendor AH buys (0% risk) + configurable deterministic shuffle rules.
+2. **Concentration Gold-per-Point** — 2-minute sessions every ~4 days converting reagents + Concentration into Rank 3 outputs priced strictly via `T1 PROVEN` sales.
+3. **Commodity Cycles & Dip-Buying** — EU Wednesday reset + Wed/Thu/Sun raid-night cycles and dip buys using depth-weighted buy costs vs. `T1 PROVEN` sale distributions (with daily proven volume `p25–p50–p75` so casual batches sell without cancel-scanning).
+4. **Crafting Profit Ranges** — Recipe profit ranges with conservative 0% Resourcefulness/Multicraft baseline (adjustable in UI/API).
+5. **Cross-Realm EU Warband Bank Arbitrage** — Anchored to EU-wide `p25 / p50 / p75` across `>= 10` EU connected realms (rejects dead-realm spoofing), clearly labeled `T3 INFERRED`, with 48h deposit & cancel-repost checks.
+
+---
+
+## Home Assistant OS Setup
+
+1. **Create two least-privilege PostgreSQL roles & enable TimescaleDB** on your HA TimescaleDB/PostgreSQL server (see [docs/timescaledb-setup.sql](docs/timescaledb-setup.sql)):
+   ```sql
+   -- Connected to 'postgres' as superuser:
+   CREATE ROLE ha_wow_ah_ingestor LOGIN CREATEDB PASSWORD 'change_me_ingestor';
+   CREATE ROLE ha_wow_ah_agent_api LOGIN PASSWORD 'change_me_agent';
+   CREATE DATABASE wow_ah OWNER ha_wow_ah_ingestor;
+
+   -- Connected to 'wow_ah' as superuser (enables 5–15× compression, drop_chunks, & daily CAGG):
+   CREATE EXTENSION IF NOT EXISTS timescaledb;
+   ```
+   On boot, `ha-wow-ah` locks down `PUBLIC` access, applies SQL migrations, upgrades the 3 time-series tables to **7-day TimescaleDB hypertables** with **3-day columnar compression** (`segmentby = item_id`), configures native chunk-drop retention, creates the exact `cagg_commodity_daily_evidence` continuous aggregate (falling back cleanly to plain PostgreSQL views/DELETE if TimescaleDB is absent), and grants strictly read-only `SELECT` privileges to `ha_wow_ah_agent_api`.
+2. **Install the App** in Home Assistant using this repository (`repository.yaml`), enter your DB host/passwords in Add-on Configuration, and start the app.
+3. **Connect Battle.net EU API** in the **Setup & Sync** tab of the Ingress UI (Client ID & Secret from `develop.battle.net`, stored Fernet-encrypted in `/data/vault`).
 
 ---
 
-## Kickoff Checklist for Specialized Conversation
+## Local Development & Testing (No HA or Docker Required)
 
-Confirm these details with the user before writing code:
+`scripts/dev_local.py` starts an embedded PostgreSQL instance (`pgserver`) under gitignored `data/local_dev/`, runs migrations, and launches both servers:
 
-1. **WoW Flavor & Scope**
-   - Which game version(s): **Retail**, **Classic Era / Anniversary**, **Cataclysm / MoP Classic**?
-   - Region (`eu` vs `us`) and connected realm(s) to track.
-   - Primary gold-making styles to optimize first (crafting/concentration, commodities flipping, BoE/transmog/pets, raid-night consumable cycles).
-2. **Storage Backend**
-   - Reuse the user's existing HA **PostgreSQL + TimescaleDB** instance (in a dedicated `wow_ah` schema) or run self-contained storage inside the HA App (SQLite / DuckDB)?
-3. **Character Data Sources**
-   - Start with **Battle.net Profile API** only (character list + professions + recipes), and/or add a lightweight sync endpoint for WoW `SavedVariables` (*CraftSim*, *TSM*, *Syndicator*, etc.) from the gaming PC?
-4. **Agent Integration & Delivery**
-   - How should agents consume the data: built-in **MCP server**, REST API, direct read-only DB views, or all of the above?
-   - How should AI recommendations be delivered: on-demand interactive chat (e.g. via Antigravity + MCP), scheduled daily/pre-raid briefing in the HA App UI, and/or HA push notifications?
-5. **Stack & MVP Milestone**
-   - Choose stack (e.g. Python + FastAPI + asyncpg/SQLAlchemy or Rust/TypeScript).
-   - MVP slice: HA App scaffold + Battle.net OAuth + hourly commodities & realm AH ingestion + basic price history + character profession sync + first agent query endpoint/MCP tool.
+```bash
+# Seed 14-day realistic Retail EU demo data (all 4 strategies + manipulated/spoofed test cases):
+.venv/bin/python scripts/dev_local.py --seed-demo
+
+# Or start empty to connect live Battle.net EU credentials:
+.venv/bin/python scripts/dev_local.py
+```
+
+- Ingress UI: `http://127.0.0.1:8109/`
+- Agent REST Docs: `http://127.0.0.1:8180/api/v1/docs`
+- Agent MCP Endpoint: `http://127.0.0.1:8180/mcp`
+
+### Verification Suite
+
+```bash
+.venv/bin/ruff format --check ha-wow-ah tests scripts
+.venv/bin/ruff check ha-wow-ah tests scripts
+.venv/bin/mypy ha-wow-ah/app
+.venv/bin/pytest -v
+```
 
 ---
+
+## Privacy & Blizzard ToS
+
+- Strictly **read-only** Battle.net Game Data API ingestion and **advisory** analytics — zero in-game automation.
+- Battle.net credentials and `AGENT_TOKEN` hashes live strictly in `/data/vault` (Fernet-encrypted, `0600`) and never enter PostgreSQL or Git.
 
 ## License
 

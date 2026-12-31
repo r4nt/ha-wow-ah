@@ -1,0 +1,143 @@
+{% macro evidence_badge(tier) %}
+  {% if tier == 'hard_floor' %}
+    <span class="badge badge-floor" title="Guaranteed NPC vendor or deterministic mathematical floor">HARD FLOOR</span>
+  {% elif tier == 'tier1_proven_partial' %}
+    <span class="badge badge-t1" title="100% proven partial-stack sale (auction_id persisted with shrinking quantity)">T1 PROVEN</span>
+  {% elif tier == 'tier2_clearing_implied' %}
+    <span class="badge badge-t2" title="Non-expired listing strictly cheaper than a T1 partial fill">T2 CLEARING</span>
+  {% elif tier == 'tier3_inferred_disappearance' %}
+    <span class="badge badge-t3" title="Non-expired disappearance after cancel-repost filtering (NOT proven partial-stack)">T3 INFERRED</span>
+  {% else %}
+    <span class="badge badge-list" title="Listing prices only; zero confirmed sale signal">LISTING ONLY</span>
+  {% endif %}
+{% endmacro %}
+
+{% macro flag_badges(flags) %}
+  {% if flags %}
+    <div>
+      {% for f in flags %}
+        <span class="badge badge-flag">{{ f }}</span>
+      {% endfor %}
+    </div>
+  {% else %}
+    <span class="muted">Clean</span>
+  {% endif %}
+{% endmacro %}
+
+{% macro opportunity_table(opps, base, empty_msg="No opportunities match the current strict statistical criteria.") %}
+  {% if not opps %}
+    <p class="muted">{{ empty_msg }}</p>
+  {% else %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Item &amp; Action</th>
+            <th>Evidence &amp; n</th>
+            <th class="num">Buy Cost</th>
+            <th class="num">Sell Range (p10 / p50 / p90)<br><small>95% Median CI</small></th>
+            <th class="num">Unit Profit (net 5% cut)<br><small>p10 / p50 / p90</small></th>
+            <th class="num">Batch Profit<br><small>p10 / p50 / p90</small></th>
+            <th class="num">Time Value<br><small>g/min · g/wk · sell time</small></th>
+            <th class="num">Daily Vol<br><small>p25–p50–p75</small></th>
+            <th>Risk / Flags</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for o in opps %}
+            <tr>
+              <td>
+                <a href="{{ base }}/item/{{ o.item_id }}"><strong>{{ o.item_name }}</strong></a>
+                {% if o.strategy == 'cross_realm_arbitrage' %}
+                  <span class="badge badge-realm">Buy: {{ o.details.buy_realm_name }}{% if o.details.buy_realm_locale %} ({{ o.details.buy_realm_locale }}){% endif %}</span>
+                  {% if o.details.target_realms %}
+                    <span class="badge badge-effort">Sell: {{ o.details.target_realms | map(attribute='realm_name') | list | join(', ') }}</span>
+                  {% endif %}
+                {% elif o.details.realm_name %}
+                  <span class="badge badge-realm">Realm: {{ o.details.realm_name }}</span>
+                {% else %}
+                  <span class="badge badge-commodity">EU Commodity (any realm)</span>
+                {% endif %}
+                {% if o.details.profession_name %}
+                  <span class="badge badge-effort">{{ o.details.profession_name }}</span>
+                {% endif %}
+                <div class="range-sub">{{ o.action_summary }}</div>
+              </td>
+              <td>
+                {{ evidence_badge(o.evidence_tier) }}
+                <div class="range-sub">n={{ o.sample_size }} · conf {{ "%.0f"|format(o.confidence_score * 100) }}%</div>
+              </td>
+              <td class="num">
+                <div class="range-main">{{ o.buy_cost_copper | gold }}</div>
+                <div class="range-sub">{{ o.buy_cost_context }}</div>
+              </td>
+              <td class="num">
+                <div class="range-main">
+                  {{ o.sell_distribution.p10_copper | gold }} /
+                  <span class="gold">{{ o.sell_distribution.p50_copper | gold }}</span> /
+                  {{ o.sell_distribution.p90_copper | gold }}
+                </div>
+                <div class="range-sub">
+                  CI95: {{ o.sell_distribution.ci95_low_copper | gold }} – {{ o.sell_distribution.ci95_high_copper | gold }}
+                </div>
+              </td>
+              <td class="num">
+                <div class="range-main">
+                  <span class="{% if o.unit_profit.pessimistic_copper > 0 %}pos{% else %}neg{% endif %}">{{ o.unit_profit.pessimistic_copper | gold }}</span> /
+                  <span class="{% if o.unit_profit.median_copper > 0 %}pos{% else %}neg{% endif %}">{{ o.unit_profit.median_copper | gold }}</span> /
+                  <span>{{ o.unit_profit.optimistic_copper | gold }}</span>
+                </div>
+                <div class="range-sub">
+                  ROI: {{ o.unit_profit.pessimistic_roi_pct or 0 }}% / {{ o.unit_profit.median_roi_pct or 0 }}% / {{ o.unit_profit.optimistic_roi_pct or 0 }}%
+                </div>
+              </td>
+              <td class="num">
+                <div class="range-main">
+                  {{ o.batch_qty }}×:
+                  <span class="{% if o.batch_profit.pessimistic_copper > 0 %}pos{% else %}neg{% endif %}">{{ o.batch_profit.pessimistic_copper | gold }}</span> /
+                  <span class="pos">{{ o.batch_profit.median_copper | gold }}</span>
+                </div>
+                <div class="range-sub">Opt: {{ o.batch_profit.optimistic_copper | gold }}</div>
+              </td>
+              <td class="num">
+                {% set tv = o.time_value %}
+                <div class="range-main">
+                  <span class="{% if tv.pessimistic_copper_per_min > 0 %}pos{% else %}neg{% endif %}">{{ tv.pessimistic_copper_per_min | gold }}</span>–<span class="gold">{{ tv.median_copper_per_min | gold }}</span>/m
+                </div>
+                <div class="range-sub">
+                  {% if tv.delve_multiple_p50 >= 3.0 %}
+                    <span class="badge badge-tv-great">{{ "%.1f"|format(tv.delve_multiple_p50) }}× delves</span>
+                  {% elif tv.delve_multiple_p50 >= 1.0 %}
+                    <span class="badge badge-tv-ok">{{ "%.1f"|format(tv.delve_multiple_p50) }}× delves</span>
+                  {% else %}
+                    <span class="badge badge-tv-low">{{ "%.1f"|format(tv.delve_multiple_p50) }}× delves</span>
+                  {% endif %}
+                  {% if tv.expected_sell_days is not none and tv.expected_sell_days > 0 %}
+                    · <strong>{{ tv.median_copper_per_week | gold }}/wk</strong> (~{{ tv.expected_sell_days }}d)
+                  {% elif tv.expected_sell_days == 0 %}
+                    · instant
+                  {% endif %}
+                </div>
+                <div class="range-sub">{{ tv.effort_label }}{% if tv.repeat_median_copper_per_min %} · alt: {{ tv.repeat_median_copper_per_min | gold }}/m{% endif %}</div>
+              </td>
+              <td class="num">
+                {% if o.evidence_tier == 'tier3_inferred_disappearance' and o.proven_daily_volume_p50 is not none %}
+                  <div><strong>~{{ "%.1f"|format(o.proven_daily_volume_p50) }}</strong>/day</div>
+                  <div class="range-sub">
+                    T3 EU vanishes{% if o.details.expected_days_to_sell_littles_law is not none %} · ~{{ o.details.expected_days_to_sell_littles_law }}d list{% endif %}
+                  </div>
+                {% elif o.proven_daily_volume_p50 is not none %}
+                  <div>{{ "%.0f"|format(o.proven_daily_volume_p25 or 0) }}–<strong>{{ "%.0f"|format(o.proven_daily_volume_p50) }}</strong>–{{ "%.0f"|format(o.proven_daily_volume_p75 or 0) }}</div>
+                  <div class="range-sub">T1 units/day</div>
+                {% else %}
+                  <span class="muted">—</span>
+                {% endif %}
+              </td>
+              <td>{{ flag_badges(o.manipulation_flags) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+{% endmacro %}

@@ -1,0 +1,8 @@
+## Interface: 120107, 120100, 120001, 110207
+## Title: ha-wow-ah Companion
+## Notes: Strictly read-only exporter of character professions, live Concentration, exact recipe schematics, and Knowledge Point trees for ha-wow-ah.
+## Author: r4nt
+## Version: 0.1.0
+## SavedVariables: HaWowAhCompanionDB
+
+Core.lua

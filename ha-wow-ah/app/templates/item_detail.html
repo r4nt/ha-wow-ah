@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block content %}
+{% set item = stats.item %}
+{% set t1 = stats.proven_t1_distribution %}
+{% set latest = stats.latest_commodity %}
+{% set ev = stats.evidence_breakdown %}
+
+<h1>{{ item.name }} <span class="muted">#{{ item.item_id }}</span></h1>
+<p class="muted">
+  {{ item.item_class or "" }} {% if item.item_subclass %}· {{ item.item_subclass }}{% endif %}
+  {% if item.sell_price_copper %}· NPC Vendor Floor: <strong class="gold">{{ item.sell_price_copper | gold }}</strong>{% endif %}
+  · Window:
+  <a href="{{ base }}/item/{{ item.item_id }}?days=7">7d</a> |
+  <a href="{{ base }}/item/{{ item.item_id }}?days=14">14d</a> |
+  <a href="{{ base }}/item/{{ item.item_id }}?days=30">30d</a>
+</p>
+
+<div class="grid-2">
+  <div class="card">
+    <h2>Tier-1 Proven Partial-Stack Sale Distribution ({{ days }}d)</h2>
+    <p class="muted">Only includes exact <code>auction_id</code> partial stack shrinks (impossible to fake via cancel-repost).</p>
+    <table>
+      <tr><th>Sample Size (distinct fills / units)</th><td class="num"><strong>{{ t1.n }}</strong> fills / {{ "{:,}".format(t1.total_qty) }} units</td></tr>
+      <tr><th>Median (p50) &amp; 95% Order-Stat CI</th><td class="num"><strong class="gold">{{ t1.p50_copper | gold }}</strong> (CI95: {{ t1.ci95_low_copper | gold }} – {{ t1.ci95_high_copper | gold }})</td></tr>
+      <tr><th>p10 / p25 / p75 / p90</th><td class="num">{{ t1.p10_copper | gold }} / {{ t1.p25_copper | gold }} / {{ t1.p75_copper | gold }} / {{ t1.p90_copper | gold }}</td></tr>
+      <tr><th>IQR / MAD / 10% Trimmed Mean</th><td class="num">{{ t1.iqr_copper | gold }} / {{ t1.mad_copper | gold }} / {{ t1.trimmed_mean_copper | gold }}</td></tr>
+      <tr><th>Min / Max Observed</th><td class="num">{{ t1.min_copper | gold }} / {{ t1.max_copper | gold }}</td></tr>
+      <tr><th>Daily Proven Volume (p25 / p50 / p75)</th><td class="num">{{ stats.daily_proven_volume.p25 or "—" }} / <strong>{{ stats.daily_proven_volume.p50 or "—" }}</strong> / {{ stats.daily_proven_volume.p75 or "—" }}</td></tr>
+      <tr><th>Manipulation / Quality Flags</th><td class="num">{{ m.flag_badges(t1.flags) }}</td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Live Order Book Depth &amp; Sale Evidence Breakdown</h2>
+    {% if latest %}
+      <table>
+        <tr><th>Current Ask Min / p50 / p90</th><td class="num">{{ latest.min_copper | gold }} / {{ latest.p50_copper | gold }} / {{ latest.p90_copper | gold }}</td></tr>
+        <tr><th>Depth-Weighted Cost (buy 10 / 100 / 1000)</th><td class="num">{{ latest.cost_buy_10_copper | gold }} / {{ latest.cost_buy_100_copper | gold }} / {{ latest.cost_buy_1000_copper | gold }}</td></tr>
+        <tr><th>Depth within +5% / +10% of Min</th><td class="num">{{ "{:,}".format(latest.depth_5pct_qty) }} / {{ "{:,}".format(latest.depth_10pct_qty) }} units</td></tr>
+        <tr><th>Top-of-Book Concentration (HHI)</th><td class="num">{{ "%.3f"|format(latest.hhi_concentration) }} {% if latest.hhi_concentration > 0.5 %}<span class="badge badge-flag">high_concentration</span>{% endif %}</td></tr>
+      </table>
+    {% else %}
+      <p class="muted">No active EU commodity listing (likely a realm-bound item — see EU Realms table below).</p>
+    {% endif %}
+    <h3 style="margin-top:0.85rem;">Evidence Separation ({{ days }}d Hourly Diffs)</h3>
+    <table>
+      <tr><td>{{ m.evidence_badge('tier1_proven_partial') }} Partial-stack shrink</td><td class="num"><strong>{{ ev.t1_proven_trades }}</strong> trades ({{ "{:,}".format(ev.t1_proven_units) }} units)</td></tr>
+      <tr><td>{{ m.evidence_badge('tier2_clearing_implied') }} Cleared below T1 fill</td><td class="num">{{ ev.t2_clearing_count }} listings ({{ "{:,}".format(ev.t2_clearing_units) }} units)</td></tr>
+      <tr><td>{{ m.evidence_badge('tier3_inferred_disappearance') }} Unproven non-expired vanish</td><td class="num">{{ ev.t3_disappeared_count }} listings ({{ "{:,}".format(ev.t3_disappeared_units) }} units)</td></tr>
+      <tr><td>Cancel-repost signatures filtered out</td><td class="num">{{ ev.cancel_repost_count }} listings</td></tr>
+      <tr><td>Tier-4 SHORT/MEDIUM expirations ignored</td><td class="num">{{ ev.t4_short_expired_count }} listings</td></tr>
+    </table>
+  </div>
+</div>
+
+{% if chart %}
+<div class="card">
+  <h2>Hourly Price History — Ask Min (Cyan), Ask Median (Slate), Tier-1 Proven Sales (Gold Dots + Min–Max Whiskers)</h2>
+  <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" class="svg-chart">
+    {% for tick in chart.y_ticks %}
+      <line x1="64" y1="{{ tick.y }}" x2="{{ chart.width - 16 }}" y2="{{ tick.y }}" stroke="#1f2836" stroke-width="1"/>
+      <text x="60" y="{{ tick.y + 4 }}" fill="#93a3b8" font-size="10" text-anchor="end">{{ tick.label }}</text>
+    {% endfor %}
+    <polyline fill="none" stroke="#475569" stroke-width="1.5" stroke-dasharray="3,3" points="{{ chart.ask_p50_pts }}"/>
+    <polyline fill="none" stroke="#38bdf8" stroke-width="1.8" points="{{ chart.ask_min_pts }}"/>
+    {% for d in chart.t1_dots %}
+      <line x1="{{ d.x }}" y1="{{ d.y_lo }}" x2="{{ d.x }}" y2="{{ d.y_hi }}" stroke="#f5b942" stroke-width="1.5" opacity="0.65"/>
+      <circle cx="{{ d.x }}" cy="{{ d.y }}" r="3" fill="#f5b942"><title>{{ d.title }}</title></circle>
+    {% endfor %}
+    <text x="64" y="{{ chart.height - 6 }}" fill="#93a3b8" font-size="10">{{ chart.start_label }}</text>
+    <text x="{{ chart.width - 16 }}" y="{{ chart.height - 6 }}" fill="#93a3b8" font-size="10" text-anchor="end">{{ chart.end_label }}</text>
+  </svg>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Day-of-Week Seasonality (UTC — Tier-1 Proven Sales)</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Weekday</th>
+          <th class="num">T1 Fills (n)</th>
+          <th class="num">T1 Units</th>
+          <th class="num">p10</th>
+          <th class="num">p25</th>
+          <th class="num">Median (p50)</th>
+          <th class="num">p75</th>
+          <th class="num">p90</th>
+          <th class="num">95% Median CI</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in stats.weekday_seasonality %}
+          {% set d = row.distribution %}
+          <tr>
+            <td><strong>{{ row.weekday }}</strong> {% if row.is_eu_raid_peak %}<span class="badge badge-t1">EU Raid Peak</span>{% endif %}</td>
+            <td class="num">{{ d.n }}</td>
+            <td class="num">{{ "{:,}".format(row.proven_units) }}</td>
+            <td class="num">{{ d.p10_copper | gold }}</td>
+            <td class="num">{{ d.p25_copper | gold }}</td>
+            <td class="num gold">{{ d.p50_copper | gold }}</td>
+            <td class="num">{{ d.p75_copper | gold }}</td>
+            <td class="num">{{ d.p90_copper | gold }}</td>
+            <td class="num">{{ d.formatted.ci95 }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if stats.eu_realm_listings %}
+<div class="card">
+  <h2>EU Connected Realm Listings ({{ stats.eu_realm_listings | length }} Realms Shown)</h2>
+  {% if stats.eu_realm_distribution %}
+    <p class="muted">
+      EU Realm Min Distribution: p10 {{ stats.eu_realm_distribution.p10_copper | gold }} ·
+      p25 {{ stats.eu_realm_distribution.p25_copper | gold }} ·
+      <strong class="gold">p50 {{ stats.eu_realm_distribution.p50_copper | gold }}</strong> ·
+      p75 {{ stats.eu_realm_distribution.p75_copper | gold }} ·
+      p90 {{ stats.eu_realm_distribution.p90_copper | gold }}
+      (CI95: {{ stats.eu_realm_distribution.formatted.ci95 }})
+    </p>
+  {% endif %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Connected Realm</th>
+          <th>Variant</th>
+          <th class="num">Min Buyout</th>
+          <th class="num">Listings</th>
+          <th class="num">T3 Vanished (1h)</th>
+          <th class="num">Cancel-Reposts (1h)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for rl in stats.eu_realm_listings %}
+          <tr>
+            <td>{{ rl.realm_name or ("Realm #" ~ rl.connected_realm_id) }}</td>
+            <td class="mono">{{ rl.variant_key }}</td>
+            <td class="num gold">{{ rl.min_buyout_copper | gold }}</td>
+            <td class="num">{{ rl.listing_count }}</td>
+            <td class="num">{{ rl.t3_disappeared_last_hour }}</td>
+            <td class="num">{{ rl.cancel_repost_last_hour }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

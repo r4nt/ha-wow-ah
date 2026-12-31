@@ -26,12 +26,15 @@ cache/
 *.duckdb
 *.parquet
 *.sql
+!docs/*.sql
+!ha-wow-ah/app/db/migrations/*.sql
 *.dump
 *.lua.bak
 
 # Language & build artifacts
 __pycache__/
 *.pyc
+*.egg-info/
 .venv/
 venv/
 .pytest_cache/

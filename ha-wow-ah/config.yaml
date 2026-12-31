@@ -1,0 +1,55 @@
+name: ha-wow-ah
+version: "0.1.0"
+slug: ha-wow-ah
+description: Statistically rigorous World of Warcraft EU Auction House ingestion and casual gold-making analyzer on PostgreSQL with Ingress UI and Agent REST/MCP API.
+url: https://github.com/r4nt/ha-wow-ah
+arch:
+  - amd64
+  - aarch64
+startup: services
+boot: auto
+init: false
+ingress: true
+ingress_port: 8109
+panel_icon: mdi:gold
+panel_title: WoW AH
+homeassistant_api: true
+# NOTE: No host 'ports:' are published intentionally.
+# The Agent REST/MCP API listens only on internal container port 8180,
+# reachable solely over the internal hassio Docker network with AGENT_TOKEN.
+options:
+  db_host: "77b2833f-timescaledb"
+  db_port: 5432
+  db_name: "wow_ah"
+  db_ingestor_user: "ha_wow_ah_ingestor"
+  db_ingestor_password: ""
+  db_agent_user: "ha_wow_ah_agent_api"
+  db_agent_password: ""
+  blizzard_region: "eu"
+  blizzard_locale: "en_GB"
+  sync_commodities_enabled: true
+  sync_connected_realms_enabled: true
+  poll_interval_minutes: 15
+  realm_sync_concurrency: 6
+  metadata_refresh_hours: 24
+  retention_days_hourly: 90
+  retention_days_proven_sales: 90
+  log_level: "info"
+schema:
+  db_host: str
+  db_port: port
+  db_name: str
+  db_ingestor_user: str
+  db_ingestor_password: password
+  db_agent_user: str
+  db_agent_password: password
+  blizzard_region: list(eu)
+  blizzard_locale: list(en_GB|en_US|de_DE|fr_FR|es_ES|it_IT|pt_PT|ru_RU)
+  sync_commodities_enabled: bool
+  sync_connected_realms_enabled: bool
+  poll_interval_minutes: int(5,60)
+  realm_sync_concurrency: int(1,12)
+  metadata_refresh_hours: int(6,168)
+  retention_days_hourly: int(14,730)
+  retention_days_proven_sales: int(14,730)
+  log_level: list(debug|info|warning|error)

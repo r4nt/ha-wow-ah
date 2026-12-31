@@ -1,0 +1,210 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Characters, Live Concentration &amp; Knowledge Point Advisor</h1>
+
+<div class="grid-2">
+  <div class="card">
+    <h2>Import HaWowAhCompanion.lua</h2>
+    <p class="muted">
+      Upload <code>WTF/Account/&lt;ACCOUNT&gt;/SavedVariables/HaWowAhCompanion.lua</code> after opening your professions in-game and typing <code>/reload</code> or logging out. Importing also fills exact Blizzard <code>modified_crafting_slots</code> reagent quantities!
+    </p>
+    <form method="post" action="{{ base }}/characters/import" enctype="multipart/form-data" class="inline-form">
+      <div class="field">
+        <label>HaWowAhCompanion.lua</label>
+        <input type="file" name="lua_file" accept=".lua,.txt" required>
+      </div>
+      <button type="submit">Import SavedVariables</button>
+    </form>
+    <p class="muted" style="margin-top:0.5rem;">
+      Need the WoW addon? <a href="{{ base }}/characters/addon.zip"><strong>Download HaWowAhCompanion.zip</strong></a> and extract into <code>_retail_/Interface/AddOns/</code>.
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>Live Concentration Alerts</h2>
+    {% if plans.near_cap_alerts %}
+      {% for al in plans.near_cap_alerts %}
+        <div class="banner {% if al.status == 'capped' %}err{% else %}warn{% endif %}" style="margin-bottom:0.5rem;">
+          <strong>{{ al.character_key }}</strong> ({{ al.profession_name }}):
+          <strong>{{ al.current }} / {{ al.max }}</strong>
+          {% if al.status == 'capped' %}— CAPPED NOW!{% else %}— {{ al.hours_to_cap }}h to cap{% endif %}
+        </div>
+      {% endfor %}
+    {% else %}
+      <p class="muted">No alts near Concentration cap right now (alerts trigger within 12h of 1,000).</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <h2>Alt Live Concentration &amp; Immediate Craft Queue</h2>
+  {% if not plans.characters %}
+    <p class="muted">No characters imported yet. Install <code>HaWowAhCompanion</code>, open your professions once, <code>/reload</code>, and upload <code>HaWowAhCompanion.lua</code> above.</p>
+  {% else %}
+    {% for ch in plans.characters %}
+      <div style="border-top:1px solid var(--border); padding-top:0.8rem; margin-top:0.8rem;">
+        <h3 style="margin-bottom:0.4rem;">
+          {{ ch.name }} <span class="muted">{{ ch.realm }} · Lvl {{ ch.level }} {{ ch.class_name }}</span>
+          <small class="muted" style="font-weight:400; margin-left:0.5rem;">Imported {{ ch.last_import_at | dt }}</small>
+        </h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Profession</th>
+                <th>Live Concentration</th>
+                <th class="num">Unspent KP</th>
+                <th class="num">Stats (Res / MC / Ing)</th>
+                <th>Best Craft Right Now (T1 Proven)</th>
+                <th class="num">Immediate Profit Range<br><small>p10 / p50 / p90</small></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for p in ch.professions %}
+                {% set lc = p.live_concentration %}
+                <tr>
+                  <td>
+                    <strong>{{ p.skill_tier_name }}</strong>
+                    <div class="range-sub">{{ p.skill_level }}/{{ p.max_skill_level }} · {{ p.learned_recipe_count }} learned</div>
+                  </td>
+                  <td>
+                    {% if lc.known %}
+                      <div>
+                        <strong>{{ lc.current }} / {{ lc.max }}</strong>
+                        {% if lc.status == 'capped' %}
+                          <span class="badge badge-flag">CAPPED</span>
+                        {% elif lc.status == 'near_cap' %}
+                          <span class="badge badge-t3">{{ lc.hours_to_cap }}h to cap</span>
+                        {% else %}
+                          <span class="badge badge-t1">{{ lc.hours_to_cap }}h to cap</span>
+                        {% endif %}
+                      </div>
+                      <div style="background:#0b1017; border:1px solid var(--border); border-radius:4px; height:7px; width:140px; margin-top:4px; overflow:hidden;">
+                        <div style="background:{% if lc.status == 'capped' %}var(--red){% elif lc.status == 'near_cap' %}var(--amber){% else %}var(--cyan){% endif %}; height:100%; width:{{ lc.pct_full }}%;"></div>
+                      </div>
+                    {% else %}
+                      <span class="muted">Unknown</span>
+                    {% endif %}
+                  </td>
+                  <td class="num">
+                    {% if p.unspent_kp > 0 %}<span class="badge badge-floor">{{ p.unspent_kp }} KP</span>{% else %}0{% endif %}
+                  </td>
+                  <td class="num mono">{{ p.resourcefulness_pct }}% / {{ p.multicraft_pct }}% / {{ p.ingenuity_pct }}%</td>
+                  <td>
+                    {% if p.best_concentration_action %}
+                      {% set ba = p.best_concentration_action %}
+                      <a href="{{ base }}/item/{{ ba.opportunity.item_id }}"><strong>{{ ba.opportunity.item_name }}</strong></a>
+                      <div class="range-sub">
+                        Craft <strong>{{ ba.can_craft_now }}×</strong> right now · {{ ba.opportunity.action_summary }}
+                      </div>
+                    {% else %}
+                      <span class="muted">No learned recipe with ≥5 T1 proven sales yet</span>
+                    {% endif %}
+                  </td>
+                  <td class="num">
+                    {% if p.best_concentration_action and p.best_concentration_action.can_craft_now > 0 %}
+                      {% set ba = p.best_concentration_action %}
+                      <span class="{% if ba.now_profit_p10_copper > 0 %}pos{% else %}neg{% endif %}">{{ ba.now_profit_p10_copper | gold }}</span> /
+                      <span class="pos">{{ ba.now_profit_p50_copper | gold }}</span> /
+                      <span>{{ ba.now_profit_p90_copper | gold }}</span>
+                    {% else %}
+                      <span class="muted">—</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    {% endfor %}
+  {% endif %}
+</div>
+
+{% if plans.shopping_list["items"] %}
+<div class="card">
+  <h2>Consolidated Reagent Buy List (Est. Total {{ plans.shopping_list.total_est_copper | gold }})</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Reagent</th><th class="num">Qty Needed</th><th class="num">Est. Unit Cost</th><th class="num">Est. Subtotal</th></tr></thead>
+      <tbody>
+        {% for it in plans.shopping_list["items"] %}
+          <tr>
+            <td><a href="{{ base }}/item/{{ it.item_id }}">{{ it.name }}</a></td>
+            <td class="num"><strong>{{ it.quantity }}</strong></td>
+            <td class="num">{{ it.est_unit_copper | gold }}</td>
+            <td class="num">{{ it.est_total_copper | gold }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="grid-2" style="margin-top:0.8rem;">
+    <div>
+      <div class="muted" style="margin-bottom:0.25rem;">Auctionator Shopping List String:</div>
+      <pre class="codebox">{{ plans.shopping_list.auctionator_search }}</pre>
+    </div>
+    <div>
+      <div class="muted" style="margin-bottom:0.25rem;">TSM Group Import String:</div>
+      <pre class="codebox">{{ plans.shopping_list.tsm_group_string }}</pre>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Knowledge Point (KP) Investment Advisor</h2>
+  <p class="muted">Ranks unmaxed specialization nodes by lever (Concentration/Ingenuity efficiency, Skill cost reduction, Multicraft, Resourcefulness, Recipe unlocks) anchored strictly to live EU <code>T1 PROVEN</code> partial-stack sales.</p>
+  {% if not kp_advice %}
+    <p class="muted">Import a character with specialization trees scanned to see KP investment recommendations.</p>
+  {% else %}
+    {% for grp in kp_advice %}
+      <div style="border-top:1px solid var(--border); padding-top:0.8rem; margin-top:0.8rem;">
+        <h3>
+          {{ grp.character_key }} — {{ grp.skill_tier_name }}
+          <span class="badge {% if grp.unspent_kp > 0 %}badge-floor{% else %}badge-list{% endif %}">{{ grp.unspent_kp }} unspent KP</span>
+          <small class="muted" style="font-weight:400;">({{ grp.unmaxed_nodes }}/{{ grp.total_nodes }} nodes unmaxed)</small>
+        </h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Spec Tab &amp; Node</th>
+                <th>Rank</th>
+                <th>Next Perk Milestone</th>
+                <th>Economic Lever</th>
+                <th>T1 Proven Market Anchor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for rec in grp.recommendations %}
+                <tr>
+                  <td>
+                    <strong>{{ rec.name }}</strong>
+                    {% if rec.can_hit_next_perk_now %}<span class="badge badge-floor">READY NOW</span>{% endif %}
+                    <div class="range-sub">{{ rec.tab_name }}</div>
+                  </td>
+                  <td class="mono">{{ rec.current_rank }}/{{ rec.max_rank }}<div class="range-sub">{{ rec.remaining_kp }} left</div></td>
+                  <td>
+                    {% if rec.next_perk_rank %}
+                      <div><strong>Rank {{ rec.next_perk_rank }}</strong> (+{{ rec.kp_to_next_perk }} KP)</div>
+                      <div class="range-sub">{{ rec.next_perk_desc }}</div>
+                    {% else %}
+                      <span class="muted">Base rank scaling</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    <span class="badge badge-t1">{{ rec.lever }}</span>
+                    <div class="range-sub">{{ rec.lever_reason }}</div>
+                  </td>
+                  <td>{{ rec.market_anchor }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    {% endfor %}
+  {% endif %}
+</div>
+{% endblock %}

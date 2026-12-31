@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block content %}
+<h1>Casual Gold-Making Dashboard (Retail EU)</h1>
+<p class="muted">
+  Every valuation below reports full quantile ranges (<span class="mono">p10 / p50 / p90</span>), distribution-free 95% median confidence intervals, sample sizes (<span class="mono">n</span>), and explicit sale-evidence tiers. <strong>Time Value</strong> benchmarks each play's <span class="mono">p10–p50 g/min</span> against a casual 4-delves/hr baseline (<span class="mono">~7,000g/hr ≈ 117g/min</span>, accounting for ~12m bank-alt creation on new cross-realm hops vs. 5m with an existing alt).
+</p>
+
+{% set counts = overview.counts or {} %}
+{% set realms = overview.realms_sync or {} %}
+{% set comm = overview.commodities_cursor or {} %}
+
+<div class="kpi-grid">
+  <div class="card kpi">
+    <div class="label">Tier-1 Proven Sales (24h)</div>
+    <div class="value">{{ "{:,}".format(counts.proven_trades_24h or 0) }}</div>
+    <div class="sub">{{ "{:,}".format(counts.proven_units_24h or 0) }} units via partial-stack shrink · 14d: {{ "{:,}".format(counts.proven_trades_14d or 0) }} trades</div>
+  </div>
+  <div class="card kpi">
+    <div class="label">EU Commodities</div>
+    <div class="value">{{ "{:,}".format(counts.tracked_commodities or 0) }} items</div>
+    <div class="sub">Last snapshot: {{ comm.last_ingested_at | dt }}</div>
+  </div>
+  <div class="card kpi">
+    <div class="label">EU Connected Realms</div>
+    <div class="value">{{ realms.realms_ok or 0 }} / {{ counts.known_connected_realms or 0 }}</div>
+    <div class="sub">{{ "{:,}".format(realms.total_realm_auctions or 0) }} active realm buyouts</div>
+  </div>
+  <div class="card kpi">
+    <div class="label">Recipes &amp; Shuffles</div>
+    <div class="value">{{ counts.tracked_recipes or 0 }} / {{ counts.enabled_shuffles or 0 }}</div>
+    <div class="sub">{{ "{:,}".format(counts.known_items or 0) }} indexed Blizzard items</div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>1. Risk-Free Hard Floors &amp; Deterministic Shuffles</h2>
+  {{ m.opportunity_table(opps.hard_floors, base, "No below-vendor items or profitable shuffles right now.") }}
+</div>
+
+<div class="card">
+  <h2>2. Top Casual Concentration Crafts (2-Minute Sessions Every 4 Days)</h2>
+  {{ m.opportunity_table(opps.concentration, base, "No tiered recipes with enough Tier-1 proven R2 & R3 sales yet.") }}
+</div>
+
+<div class="card">
+  <h2>3. Commodity Cycles &amp; Dip-Buying (Tier-1 Proven Partial-Stack Sales Only)</h2>
+  {{ m.opportunity_table(opps.commodity_cycles, base, "Waiting for more hourly snapshots to accumulate Tier-1 proven sales.") }}
+</div>
+
+<div class="card">
+  <h2>4. Standard Crafting Profit Ranges (0% Proc Conservative Baseline)</h2>
+  {{ m.opportunity_table(opps.crafting, base, "No profitable crafts at 0% Resourcefulness/Multicraft baseline.") }}
+</div>
+
+<div class="card">
+  <h2>5. Cross-Realm EU Warband Bank Arbitrage (Bulk-Depth Aware · Tier-3 Inferred)</h2>
+  {{ m.opportunity_table(opps.arbitrage, base, "No cross-realm deals meeting strict >=10-realm EU coverage, real bulk depth, & >=1,500g batch profit thresholds.") }}
+</div>
+{% endblock %}

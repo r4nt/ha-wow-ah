@@ -1,0 +1,7 @@
+build_from:
+  amd64: python:3.12-slim-bookworm
+  aarch64: python:3.12-slim-bookworm
+labels:
+  org.opencontainers.image.title: "ha-wow-ah"
+  org.opencontainers.image.description: "Statistically rigorous WoW EU Auction House ingestion & casual gold-making Home Assistant App"
+  org.opencontainers.image.source: "https://github.com/r4nt/ha-wow-ah"

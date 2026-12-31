@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}ha-wow-ah — EU Auction House Intelligence{% endblock %}</title>
+  <link rel="stylesheet" href="{{ base }}/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      ha-wow-ah <small>Retail EU · Statistical Gold Analytics</small>
+    </div>
+    <nav class="nav">
+      <a href="{{ base }}/" class="{% if active_tab == 'dashboard' %}active{% endif %}">Dashboard</a>
+      <a href="{{ base }}/commodities" class="{% if active_tab == 'commodities' %}active{% endif %}">Commodities &amp; Cycles</a>
+      <a href="{{ base }}/crafting" class="{% if active_tab == 'crafting' %}active{% endif %}">Crafting &amp; Concentration</a>
+      <a href="{{ base }}/characters" class="{% if active_tab == 'characters' %}active{% endif %}">Characters &amp; KP</a>
+      <a href="{{ base }}/arbitrage" class="{% if active_tab == 'arbitrage' %}active{% endif %}">EU Arbitrage</a>
+      <a href="{{ base }}/hard-floors" class="{% if active_tab == 'hard_floors' %}active{% endif %}">Hard Floors</a>
+      <a href="{{ base }}/setup" class="{% if active_tab == 'setup' %}active{% endif %}">Setup &amp; Sync</a>
+    </nav>
+  </header>
+  <main class="container">
+    {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
+    {% if err %}<div class="banner err">{{ err }}</div>{% endif %}
+    {% if not blizzard_configured %}
+      <div class="banner warn">
+        Battle.net EU API credentials are not configured yet. Visit <a href="{{ base }}/setup">Setup &amp; Sync</a> to connect live EU data (or explore seeded demo data).
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

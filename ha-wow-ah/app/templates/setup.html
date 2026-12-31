@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Setup, Battle.net EU Sync &amp; Agent API</h1>
+
+<div class="grid-2">
+  <div class="card">
+    <h2>Battle.net EU API Credentials (Encrypted Vault)</h2>
+    <p class="muted">
+      Create a free read-only API client at
+      <a href="https://develop.battle.net/access/clients" target="_blank" rel="noopener noreferrer">develop.battle.net/access/clients</a>
+      (any Redirect URI like <code>http://localhost</code> works; we only use read-only Client Credentials).
+      Stored strictly in <code>/data/vault</code> (Fernet-encrypted, <code>0600</code>) — never in PostgreSQL or Git.
+    </p>
+    {% if masked_client_id %}
+      <p>Status: <span class="badge badge-floor">CONFIGURED</span> · Client ID: <strong class="mono">{{ masked_client_id }}</strong></p>
+    {% else %}
+      <p>Status: <span class="badge badge-t3">NOT CONFIGURED</span></p>
+    {% endif %}
+    <form method="post" action="{{ base }}/setup/blizzard">
+      <div class="field" style="margin-bottom:0.6rem;">
+        <label>Client ID</label>
+        <input type="text" name="client_id" required autocomplete="off" placeholder="Paste Battle.net Client ID">
+      </div>
+      <div class="field" style="margin-bottom:0.7rem;">
+        <label>Client Secret</label>
+        <input type="password" name="client_secret" required autocomplete="new-password" placeholder="Paste Battle.net Client Secret">
+      </div>
+      <label style="display:flex; align-items:center; gap:0.45rem; margin-bottom:0.85rem; color:var(--muted); font-size:0.85rem;">
+        <input type="checkbox" name="start_sync" value="1" checked>
+        Start initial EU Auction House sync immediately after verifying credentials
+      </label>
+      <button type="submit">Save, Test EU Connection &amp; Sync</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Manual Sync Controls</h2>
+    <p class="muted">Automatic polling runs every {{ settings.poll_interval_minutes }} min using <code>If-Modified-Since</code> so unchanged snapshots return HTTP 304 without wasting bandwidth.</p>
+    <div style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.8rem;">
+      <form method="post" action="{{ base }}/setup/sync/commodities">
+        <button type="submit" {% if syncing.commodities %}disabled{% endif %}>
+          {% if syncing.commodities %}Syncing Commodities…{% else %}Sync EU Commodities Now{% endif %}
+        </button>
+      </form>
+      <form method="post" action="{{ base }}/setup/sync/realms">
+        <button type="submit" class="secondary" {% if syncing.realms %}disabled{% endif %}>
+          {% if syncing.realms %}Syncing EU Realms…{% else %}Sync All EU Realms Now{% endif %}
+        </button>
+      </form>
+      <form method="post" action="{{ base }}/setup/sync/metadata">
+        <button type="submit" class="secondary" {% if syncing.metadata %}disabled{% endif %}>
+          {% if syncing.metadata %}Syncing Metadata…{% else %}Refresh Items &amp; Recipes{% endif %}
+        </button>
+      </form>
+    </div>
+    {% set comm = overview.commodities_cursor or {} %}
+    {% set realms = overview.realms_sync or {} %}
+    {% set counts = overview.counts or {} %}
+    {% set ts = overview.timescaledb or {} %}
+    <table>
+      <tr><th>Commodities Status</th><td>{{ comm.last_status or "never" }} (last ingested: {{ comm.last_ingested_at | dt }})</td></tr>
+      <tr><th>Commodities Last Poll</th><td>{{ comm.last_polled_at | dt }} {% if comm.error_message %}<span class="neg">{{ comm.error_message }}</span>{% endif %}</td></tr>
+      <tr><th>EU Realms Synced</th><td>{{ realms.realms_ok or 0 }} ok / {{ realms.realms_error or 0 }} errors (last: {{ realms.last_realm_sync | dt }})</td></tr>
+      <tr>
+        <th>Item Metadata Hydration</th>
+        <td>
+          <strong>{{ "{:,}".format(counts.known_items or 0) }}</strong> cached ·
+          {% if missing_items > 0 %}
+            <span class="badge badge-t1">BACKFILLING</span> {{ "{:,}".format(missing_items) }} queued
+          {% else %}
+            <span class="badge badge-floor">COMPLETE</span> 0 queued
+          {% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th>Battle.net API Quota (1h)</th>
+        <td class="mono">{{ "{:,}".format(rate_stats.requests_last_hour) }} / {{ "{:,}".format(rate_stats.hourly_limit) }} req/hr (cap &lt;{{ rate_stats.per_second_limit }}/s)</td>
+      </tr>
+      <tr><th>PostgreSQL Target</th><td class="mono">{{ settings.db_host }}:{{ settings.db_port }}/{{ settings.db_name }}</td></tr>
+      <tr>
+        <th>TimescaleDB Engine</th>
+        <td>
+          {% if ts.enabled %}
+            <span class="badge badge-floor">ACTIVE ({{ ts.version or "timescaledb" }})</span>
+            {{ ts.hypertables }} hypertables · {{ ts.compressed_chunks }}/{{ ts.total_chunks }} chunks compressed
+            {% if ts.continuous_aggregate_active %}· Daily CAGG active{% endif %}
+          {% else %}
+            <span class="badge badge-list">Plain PostgreSQL</span>
+            <span class="muted">Run <code>CREATE EXTENSION timescaledb;</code> in <code>wow_ah</code> to enable 5–15× compression</span>
+          {% endif %}
+        </td>
+      </tr>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Scoped Agent REST &amp; MCP API (:{{ settings.agent_port }})</h2>
+  <p class="muted">Protected by a rotatable Bearer <code>AGENT_TOKEN</code> and backed strictly by the read-only <code>{{ settings.db_agent_user }}</code> PostgreSQL role.</p>
+  {% if new_agent_token %}
+    <div class="banner ok">
+      <strong>New AGENT_TOKEN (copy now — shown once):</strong>
+      <div class="mono" style="margin-top:0.35rem; word-break:break-all;">{{ new_agent_token }}</div>
+    </div>
+  {% elif agent_token_prefix %}
+    <p>Active token prefix: <code class="mono">{{ agent_token_prefix }}…</code></p>
+  {% else %}
+    <p class="muted">No Agent API token generated yet.</p>
+  {% endif %}
+  <form method="post" action="{{ base }}/setup/agent-token/rotate" style="margin-bottom:0.85rem;">
+    <button type="submit">Generate / Rotate AGENT_TOKEN</button>
+  </form>
+  <pre class="codebox"># MCP Streamable HTTP Endpoint:
+http://&lt;addon-hostname&gt;:{{ settings.agent_port }}/mcp
+Authorization: Bearer &lt;AGENT_TOKEN&gt;
+
+# OpenAPI / REST Docs:
+http://&lt;addon-hostname&gt;:{{ settings.agent_port }}/api/v1/docs</pre>
+</div>
+{% endblock %}

@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block content %}
+<h1>Cross-Realm EU Warband Bank Arbitrage</h1>
+<div class="card">
+  <form method="get" action="{{ base }}/arbitrage" class="inline-form">
+    <div class="field">
+      <label>Min EU Realms Listed</label>
+      <input type="number" name="min_realms" value="{{ min_realms }}" min="5" max="80">
+    </div>
+    <div class="field">
+      <label>Min Vanished Sales (14d)</label>
+      <input type="number" name="min_vanished" value="{{ min_vanished }}" min="2" max="100">
+    </div>
+    <div class="field">
+      <label>Min Batch Profit (g)</label>
+      <input type="number" name="min_profit_gold" value="{{ min_profit_gold }}" min="100" max="1000000">
+    </div>
+    <div class="field">
+      <label>Min ROI %</label>
+      <input type="number" step="1" name="min_roi" value="{{ min_roi }}" min="5" max="500">
+    </div>
+    <div class="field">
+      <label>Max Sell Days</label>
+      <input type="number" name="max_sell_days" value="{{ max_sell_days }}" min="3" max="90">
+    </div>
+    <div class="field">
+      <label>Realm Locales</label>
+      <label class="checkbox-inline">
+        <input type="checkbox" name="include_ru_realms" value="true" {% if include_ru_realms %}checked{% endif %}>
+        Include ruRU (Cyrillic names)
+      </label>
+    </div>
+    <button type="submit">Filter Deals</button>
+  </form>
+  <p class="muted">
+    <strong>Bulk-aware, velocity-capped &amp; Latin-client friendly:</strong> uses all {{ realm_count }} EU realms for price discovery, excludes <code>ruRU</code> realms by default, caps batch size to what can realistically clear on a target realm within <strong>&le; {{ max_sell_days }} days</strong> (rejecting multi-month slow movers and low-gold/week flips), and budgets <strong>12m</strong> for creating a new bank alt (<strong>5m</strong> for existing alts) plus 48h repost time.
+  </p>
+  {{ m.opportunity_table(arb_opps, base, "No high-probability EU arbitrage deals found right now (zero listing-only deals allowed — requires clean multi-realm disappearance history with <=35% 14d cancel-repost rate).") }}
+</div>
+
+<div class="card">
+  <h2>Clean Probable Realm Sales &amp; Expected List Time Before Sale (14d)</h2>
+  <p class="muted">
+    Non-commodity items with clean disappearances (&le; 35% 14d cancel-repost ratio). Shows both <strong>Observed List Hours</strong> (actual time fresh listings stayed on the AH before vanishing) and <strong>Expected Days to Sell</strong> via Little's Law (<code>avg active EU listings / daily EU vanishings</code>).
+  </p>
+  {% if not probable_sales %}
+    <p class="muted">Collecting hourly diffs to build clean probable-sale and list-time statistics...</p>
+  {% else %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th class="num">Vanished / Cancels<br><small>14d (realms)</small></th>
+            <th class="num">Cancel Ratio</th>
+            <th class="num">Vanished Price Range<br><small>p25 / p50 / p75</small></th>
+            <th class="num">Observed List Time<br><small>p25–p50–p75 hrs (fresh n)</small></th>
+            <th class="num">Expected List Time<br><small>Little's Law (days)</small></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ps in probable_sales %}
+            <tr>
+              <td>
+                <a href="{{ base }}/item/{{ ps.item_id }}"><strong>{{ ps.item_name }}</strong></a>
+                <span class="muted mono">{{ ps.variant_key }}</span>
+              </td>
+              <td class="num">
+                <strong>{{ ps.vanished_14d }}</strong> / {{ ps.cancel_reposts_14d }}
+                <div class="range-sub">{{ ps.vanished_realms_14d }} realms · {{ ps.est_daily_eu_sales }}/day</div>
+              </td>
+              <td class="num">{{ "%.0f"|format((ps.cancel_ratio_14d or 0) * 100) }}%</td>
+              <td class="num">
+                {{ ps.sale_p25_copper | gold }} /
+                <span class="gold">{{ ps.sale_p50_copper | gold }}</span> /
+                {{ ps.sale_p75_copper | gold }}
+              </td>
+              <td class="num">
+                {% if ps.observed_list_hours_p50 is not none %}
+                  {{ "%.1f"|format(ps.observed_list_hours_p25 or ps.observed_list_hours_p50) }}–<strong>{{ "%.1f"|format(ps.observed_list_hours_p50) }}h</strong>–{{ "%.1f"|format(ps.observed_list_hours_p75 or ps.observed_list_hours_p50) }}
+                  <div class="range-sub">n={{ ps.list_time_samples }} tracked from post</div>
+                {% else %}
+                  <span class="muted">Collecting fresh posts…</span>
+                {% endif %}
+              </td>
+              <td class="num">
+                {% if ps.expected_days_to_sell is not none %}
+                  <strong>{{ ps.expected_days_to_sell }}d</strong>
+                  <div class="range-sub">avg {{ ps.avg_active_listings }} active EU</div>
+                {% else %}
+                  <span class="muted">—</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

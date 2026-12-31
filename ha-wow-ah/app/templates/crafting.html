@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block content %}
+<h1>Crafting &amp; Concentration Profit Ranges</h1>
+<div class="card">
+  <form method="get" action="{{ base }}/crafting" class="inline-form">
+    <div class="field">
+      <label>Resourcefulness %</label>
+      <input type="number" step="1" name="resourcefulness_pct" value="{{ resourcefulness_pct }}" min="0" max="60">
+    </div>
+    <div class="field">
+      <label>Multicraft %</label>
+      <input type="number" step="1" name="multicraft_pct" value="{{ multicraft_pct }}" min="0" max="60">
+    </div>
+    <div class="field">
+      <label>Default Conc Cost</label>
+      <input type="number" name="concentration_cost" value="{{ concentration_cost }}" min="10" max="1000">
+    </div>
+    <div class="field">
+      <label>Batch Crafts</label>
+      <input type="number" name="batch_crafts" value="{{ batch_crafts }}" min="1" max="500">
+    </div>
+    <button type="submit">Recalculate Ranges</button>
+  </form>
+  <p class="muted">Reagent costs use depth-weighted order-book fills (<code>cost_buy_10</code>/<code>100</code>); outputs use <strong>strictly Tier-1 proven partial-stack sales</strong> net of 5% AH cut. Leave Resourcefulness/Multicraft at 0% for an uninflated baseline.</p>
+</div>
+
+<div class="card">
+  <h2>Live Profession &amp; Specialization Tree Ranking (EU Tier-1 Proven T1&rarr;T2)</h2>
+  <p class="muted">
+    Ranked from <strong>{{ tree_rankings.observed_hours }}</strong> hourly EU snapshots ({{ tree_rankings.observed_days }}d) using <strong>Tier-1 proven partial-stack sales</strong> on high-tier outputs and <code>{{ tree_rankings.crafts_per_bar }}&times;</code> crafts per 1,000 Concentration bar (at {{ tree_rankings.default_concentration_cost }} Conc/craft; specced characters with 50–100 Conc &amp; Ingenuity earn 1.5&times;–2.5&times; more).
+  </p>
+  {% if not tree_rankings.trees %}
+    <p class="muted">Waiting for Tier-1 proven sales across tiered Midnight recipes...</p>
+  {% else %}
+    <h3>By Specialization Tree (Where to Invest Knowledge Points)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Profession &amp; Tree</th>
+            <th>Top Craft (T1 &rarr; T2)</th>
+            <th class="num">Best Spread / Craft<br><small>p25 / p50 / p75</small></th>
+            <th class="num">Per 1k Conc Bar ({{ tree_rankings.crafts_per_bar }}&times;)<br><small>p25 / p50 / p75 · top-3 avg</small></th>
+            <th class="num">Time Value (2m)<br><small>vs 4 delves/hr</small></th>
+            <th class="num">EU T2 Turnover<br><small>T1 proven / day (n)</small></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for t in tree_rankings.trees %}
+            <tr>
+              <td>
+                <strong>{{ t.profession_name }}</strong>
+                <span class="badge badge-effort">{{ t.tree_name }}</span>
+                <div class="range-sub">{{ t.profitable_recipes }}/{{ t.active_recipes }} profitable recipes{% if t.yield_caveat %} · <em>{{ t.yield_caveat }}</em>{% endif %}</div>
+              </td>
+              <td>
+                <a href="{{ base }}/item/{{ t.leader_item_id }}"><strong>{{ t.leader_recipe_name }}</strong></a>
+                <div class="range-sub">{{ t.leader_low_copper | gold }} &rarr; <span class="gold">{{ t.leader_high_copper | gold }}</span> (n={{ t.leader_n }}{% if not t.leader_low_proven %}, T1 ask{% endif %})</div>
+              </td>
+              <td class="num">
+                <div class="range-main">
+                  <span class="{% if t.best_spread_p25_copper > 0 %}pos{% else %}neg{% endif %}">{{ t.best_spread_p25_copper | gold }}</span> /
+                  <span class="pos">{{ t.best_spread_p50_copper | gold }}</span> /
+                  <span>{{ t.best_spread_p75_copper | gold }}</span>
+                </div>
+              </td>
+              <td class="num">
+                <div class="range-main">
+                  <span class="{% if t.best_bar_p25_copper > 0 %}pos{% else %}neg{% endif %}">{{ t.best_bar_p25_copper | gold }}</span> /
+                  <span class="gold">{{ t.best_bar_p50_copper | gold }}</span> /
+                  <span>{{ t.best_bar_p75_copper | gold }}</span>
+                </div>
+                <div class="range-sub">Top-3 avg: {{ t.top3_bar_p50_copper | gold }}/bar</div>
+              </td>
+              <td class="num">
+                {% if t.delve_multiple_p50 >= 3.0 %}
+                  <span class="badge badge-tv-great">{{ "%.1f"|format(t.delve_multiple_p50) }}&times; delves</span>
+                {% elif t.delve_multiple_p50 >= 1.0 %}
+                  <span class="badge badge-tv-ok">{{ "%.1f"|format(t.delve_multiple_p50) }}&times; delves</span>
+                {% else %}
+                  <span class="badge badge-tv-low">{{ "%.1f"|format(t.delve_multiple_p50) }}&times; delves</span>
+                {% endif %}
+              </td>
+              <td class="num">
+                <div class="range-main">{{ t.eu_t2_daily_gold_copper | gold }}/d</div>
+                <div class="range-sub">{{ "{:,.0f}".format(t.eu_t2_daily_units) }} u/d · n={{ t.total_t1_samples }}</div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Concentration Gold-Per-Point Ranking (Casual 4-Day Recharge)</h2>
+  {{ m.opportunity_table(concentration_opps, base, "No recipes with both R2 & R3 Tier-1 proven sales found.") }}
+</div>
+
+<div class="card">
+  <h2>Standard Crafting Opportunities</h2>
+  {{ m.opportunity_table(crafting_opps, base, "No profitable crafts at these stat settings.") }}
+</div>
+{% endblock %}
