@@ -215,4 +215,14 @@ def build_agent_mcp_server(repo: MarketReadRepository) -> MCPServer:
             days=days, min_proven_trades=min_proven_trades
         )
 
+    @mcp.tool()
+    async def get_next_actions(
+        days: Annotated[int, Field(ge=3, le=60)] = 14,
+        include_ru_realms: bool = False,
+    ) -> dict[str, Any]:
+        """Return prioritized missing-data profession scan queue (ranked by live EU T2 turnover)
+        and high-value recipe acquisition guide (where to obtain, live EU AH scroll cost,
+        and Easy/Moderate/Hard difficulty)."""
+        return await repo.get_next_actions(days=days, include_ru_realms=include_ru_realms)
+
     return mcp

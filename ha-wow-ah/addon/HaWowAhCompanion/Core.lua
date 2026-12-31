@@ -279,10 +279,16 @@ local function CaptureRecipes(skillLineID)
                 end
             end
 
+            local sourceText = ""
+            if C_TradeSkillUI.GetRecipeSourceText then
+                sourceText = StripMarkup(SafeCall(C_TradeSkillUI.GetRecipeSourceText, recipeID) or "")
+            end
+
             table.insert(captured, {
                 recipe_id = recipeID,
                 name = StripMarkup(rInfo.name or ("Recipe #" .. tostring(recipeID))),
                 learned = (rInfo.learned == true),
+                source_text = sourceText,
                 output_item_id = (schematic and tonumber(schematic.outputItemID)) or 0,
                 quantity_min = (schematic and tonumber(schematic.quantityMin)) or 1,
                 quantity_max = (schematic and tonumber(schematic.quantityMax)) or 1,

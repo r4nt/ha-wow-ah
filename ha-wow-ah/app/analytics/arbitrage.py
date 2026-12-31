@@ -32,6 +32,7 @@ from app.domain.models import (
     SaleEvidenceTier,
     StrategyKind,
     format_gold,
+    opportunity_roi_time_sort_key,
 )
 
 
@@ -508,14 +509,7 @@ def analyze_cross_realm_arbitrage(
             )
         )
 
-    # Prioritize fast-clearing, high-gold/week, high-gold/min bulk wins!
-    opportunities.sort(
-        key=lambda o: (
-            o.confidence_score
-            * max(0, o.time_value.pessimistic_copper_per_week or 0)
-            / max(1.0, o.time_value.estimated_minutes),
-            o.sample_size,
-        ),
-        reverse=True,
-    )
+    # Sort strictly by ROI / time: velocity-adjusted gold/min (accounting for bank-alt setup,
+    # 48h repost cycles, and multi-week clear time)!
+    opportunities.sort(key=opportunity_roi_time_sort_key, reverse=True)
     return opportunities[:limit]

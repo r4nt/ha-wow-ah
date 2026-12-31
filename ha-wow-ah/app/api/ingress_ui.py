@@ -19,7 +19,7 @@ from app.blizzard.client import BlizzardAPIError, BlizzardClient
 from app.characters.lua_parser import MAX_LUA_BYTES, LuaParseError, parse_companion_db
 from app.config import Settings
 from app.db.repositories import IngestorRepository, MarketReadRepository
-from app.domain.models import ShuffleRuleInput, format_gold
+from app.domain.models import ShuffleRuleInput, format_gold, opportunity_roi_time_sort_key
 from app.scheduler.runner import MarketSyncOrchestrator
 from app.security.auth import (
     ensure_ingress_origin,
@@ -188,10 +188,75 @@ def create_ingress_app(
     async def dashboard(request: Request) -> HTMLResponse:
         overview = await read_repo.get_market_overview()
         opps = await read_repo.get_dashboard_opportunities(per_strategy=6)
+        raw_groups = [
+            {
+                "key": "concentration",
+                "title": "Verified Concentration Crafts (2-Minute Sessions Every 4 Days)",
+                "items": opps["concentration"],
+                "empty_msg": (
+                    "No Concentration recipes with 100% verified reagent costs yet — "
+                    "Blizzard's web API omits slotted reagent quantities. Open Next Actions "
+                    "to see which professions to scan in-game first."
+                ),
+            },
+            {
+                "key": "hard_floors",
+                "title": "Risk-Free Hard Floors & Deterministic Shuffles",
+                "items": opps["hard_floors"],
+                "empty_msg": "No below-vendor items or profitable shuffles right now.",
+            },
+            {
+                "key": "arbitrage",
+                "title": "Cross-Realm EU Warband Bank Arbitrage (Bulk-Depth & Velocity Capped)",
+                "items": opps["arbitrage"],
+                "empty_msg": (
+                    "No cross-realm deals meeting strict EU coverage, <=21d clear time, "
+                    "& >=1,500g batch profit thresholds."
+                ),
+            },
+            {
+                "key": "commodity_cycles",
+                "title": "Commodity Cycles & Dip-Buying (Tier-1 Proven Partial-Stack Sales Only)",
+                "items": opps["commodity_cycles"],
+                "empty_msg": "Waiting for more hourly snapshots to accumulate Tier-1 proven sales.",
+            },
+            {
+                "key": "crafting",
+                "title": "Standard Crafting Profit Ranges (0% Proc Conservative Baseline)",
+                "items": opps["crafting"],
+                "empty_msg": (
+                    "No profitable crafts at 0% Resourcefulness/Multicraft baseline "
+                    "(import HaWowAhCompanion.lua on /characters to unlock exact schematics)."
+                ),
+            },
+        ]
+        for grp in raw_groups:
+            grp_items = list(grp["items"])
+            grp_items.sort(key=opportunity_roi_time_sort_key, reverse=True)
+            grp["items"] = grp_items
+            grp["best_tv"] = grp_items[0].time_value if grp_items else None
+            grp["_sort_key"] = (
+                (True, *opportunity_roi_time_sort_key(grp_items[0]))
+                if grp_items
+                else (False, False, -1, -1, 0.0, 0)
+            )
+        raw_groups.sort(key=lambda g: g["_sort_key"], reverse=True)
         return templates.TemplateResponse(
             request,
             "dashboard.html",
-            _ctx(request, "dashboard", overview=overview, opps=opps),
+            _ctx(request, "dashboard", overview=overview, opps=opps, dashboard_groups=raw_groups),
+        )
+
+    @app.get("/next-actions", response_class=HTMLResponse)
+    async def next_actions_page(
+        request: Request,
+        include_ru_realms: bool = Query(default=False),
+    ) -> HTMLResponse:
+        actions = await read_repo.get_next_actions(include_ru_realms=include_ru_realms)
+        return templates.TemplateResponse(
+            request,
+            "next_actions.html",
+            _ctx(request, "next_actions", actions=actions, include_ru_realms=include_ru_realms),
         )
 
     @app.get("/commodities", response_class=HTMLResponse)

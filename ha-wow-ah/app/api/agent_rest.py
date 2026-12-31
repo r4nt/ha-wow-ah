@@ -193,5 +193,12 @@ def create_agent_app(
             days=days, min_proven_trades=min_proven_trades
         )
 
+    @app.get("/api/v1/next-actions")
+    async def next_actions(
+        days: int = Query(default=14, ge=3, le=60),
+        include_ru_realms: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        return await read_repo.get_next_actions(days=days, include_ru_realms=include_ru_realms)
+
     app.mount("/", _McpPathNormalizer(mcp_asgi))
     return app

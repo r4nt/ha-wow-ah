@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Next Actions Ledger — Highest-Impact Payouts, Leveling Playbooks &amp; Recipe Guide</h1>
+<p class="muted">
+  Prioritized action ledger combining <strong>live verified payouts</strong>, <strong>missing-data scans</strong> (ranked by <em>total EU buyer volume</em> — not personal profit!), concrete <strong>Option A / Option B leveling &amp; KP playbooks</strong> with live EU reagent &amp; cheap scroll prices, and <strong>where to obtain high-value recipes</strong>.
+</p>
+
+{% if actions.ledger %}
+<div class="card">
+  <h2>1. Highest-Impact Next Actions Ledger (With Options)</h2>
+  {% for item in actions.ledger %}
+    <div class="ledger-item">
+      <div class="ledger-header">
+        <div>
+          <span class="badge {{ item.badge_class }}">{{ item.category }}</span>
+          <strong class="ledger-title">{{ loop.index }}. {{ item.title }}</strong>
+        </div>
+        <div class="ledger-meta">
+          <span class="gold">{{ item.payout_headline }}</span>
+          <span class="badge badge-effort">{{ item.effort_summary }}</span>
+          <a class="btn" href="{{ base }}{{ item.action_href }}">{{ item.action_label }}</a>
+        </div>
+      </div>
+      <p class="muted ledger-why">{{ item.why }}</p>
+      {% if item.options %}
+        <div class="options-grid">
+          {% for opt in item.options %}
+            <div class="option-box">
+              <div class="option-label">{{ opt.label }}</div>
+              <ul class="option-steps">
+                {% for st in opt.steps %}
+                  <li>{{ st }}</li>
+                {% endfor %}
+              </ul>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>2. Professions to Scan In-Game (Ordered by Total EU Market Volume)</h2>
+  <p class="muted">
+    Open any unverified profession window in WoW with <a href="{{ base }}/characters/addon.zip"><strong>HaWowAhCompanion</strong></a> installed, run <code>/reload</code>, and upload <code>HaWowAhCompanion.lua</code> on <a href="{{ base }}/characters">Characters &amp; KP</a>. Note: the <strong>Total EU Market Vol</strong> column is gross EU buyer volume across all players (market size, <em>not</em> your personal profit) — scan the largest markets first to unlock verified net profit.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Profession</th>
+          <th>Status</th>
+          <th class="num">Verified / Total<br><small>recipes</small></th>
+          <th class="num">Total EU Market Vol<br><small>gross T1 proven / day</small></th>
+          <th>Top Crafts Waiting for Exact Mat Costs</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in actions.profession_scan_queue %}
+          <tr>
+            <td><strong>{{ p.profession_name }}</strong></td>
+            <td>
+              {% if p.needs_scan %}
+                <span class="badge badge-flag">Scan Needed</span>
+              {% else %}
+                <span class="badge badge-tv-great">100% Verified</span>
+              {% endif %}
+            </td>
+            <td class="num mono">{{ p.verified_recipes }} / {{ p.total_recipes }}</td>
+            <td class="num">
+              <div class="range-main gold">{{ p.unverified_eu_daily_gold_copper | gold }}/d</div>
+              <div class="range-sub">{{ "{:,.0f}".format(p.unverified_eu_daily_units) }} u/d (all EU)</div>
+            </td>
+            <td>
+              {% if p.top_waiting_items %}
+                {% for w in p.top_waiting_items %}
+                  {% if w.item_id %}<a href="{{ base }}/item/{{ w.item_id }}">{{ w.name }}</a>{% else %}{{ w.name }}{% endif %}
+                  <span class="muted">({{ w.daily_gold_copper | gold }}/d vol)</span>{% if not loop.last %}, {% endif %}
+                {% endfor %}
+              {% else %}
+                <span class="muted">—</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>3. High-Value Recipes — Where to Get Them, Cost &amp; Difficulty</h2>
+  <p class="muted">
+    Matches Midnight recipes against live EU AH recipe scrolls (<code>Formula:</code> / <code>Design:</code> / <code>Pattern:</code> / <code>Plans:</code> / <code>Recipe:</code> / <code>Technique:</code>, excluding <code>ruRU</code> realms) and exact in-game source tooltips once scanned via <code>HaWowAhCompanion</code>.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Recipe &amp; Tree</th>
+          <th>Difficulty</th>
+          <th>Where to Get It</th>
+          <th class="num">AH Scroll Cost (EU)<br><small>min (realm) / p50</small></th>
+          <th class="num">Total EU Market Vol<br><small>gross T1 proven / day</small></th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in actions.recipe_acquisition_guide %}
+          <tr>
+            <td>
+              {% if r.high_item_id %}
+                <a href="{{ base }}/item/{{ r.high_item_id }}"><strong>{{ r.recipe_name }}</strong></a>
+              {% else %}
+                <strong>{{ r.recipe_name }}</strong>
+              {% endif %}
+              <div>
+                <span class="badge badge-effort">{{ r.profession_name }}</span>
+                <span class="badge badge-effort">{{ r.tree_name }}</span>
+              </div>
+            </td>
+            <td>
+              {% if r.acquisition_difficulty == 'easy' %}
+                <span class="badge badge-tv-great">EASY</span>
+              {% elif r.acquisition_difficulty == 'moderate' %}
+                <span class="badge badge-tv-ok">MODERATE</span>
+              {% elif r.acquisition_difficulty == 'hard' %}
+                <span class="badge badge-tv-low">HARD / GRIND</span>
+              {% else %}
+                <span class="badge badge-list">SCAN TO CHECK</span>
+              {% endif %}
+            </td>
+            <td>
+              <div>{{ r.acquisition_summary }}</div>
+            </td>
+            <td class="num">
+              {% if r.scroll_eu_min_copper %}
+                <div class="range-main">
+                  <a href="{{ base }}/item/{{ r.scroll_item_id }}">{{ r.scroll_eu_min_copper | gold }}</a> /
+                  <span class="gold">{{ r.scroll_eu_p50_copper | gold }}</span>
+                </div>
+                <div class="range-sub">
+                  Cheapest: {{ r.scroll_cheapest_realm }}{% if r.scroll_cheapest_locale %} ({{ r.scroll_cheapest_locale }}){% endif %} · {{ r.scroll_realms_listed }}r
+                </div>
+              {% else %}
+                <span class="muted">Not on AH (BoP / Trainer / Spec)</span>
+              {% endif %}
+            </td>
+            <td class="num">
+              {% if r.eu_daily_gold_copper > 0 %}
+                <div class="range-main">{{ r.eu_daily_gold_copper | gold }}/d</div>
+                <div class="range-sub">{{ "{:,.0f}".format(r.eu_daily_units) }} u/d (n={{ r.t1_trades }})</div>
+              {% else %}
+                <span class="muted">No T1 sales yet</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.is_learned %}
+                <span class="badge badge-t1">Learned</span>
+              {% endif %}
+              {% if r.is_verified %}
+                <span class="badge badge-tv-great">Mats Verified</span>
+              {% else %}
+                <span class="badge badge-flag">Mats Unverified</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

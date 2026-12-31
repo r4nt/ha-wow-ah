@@ -20,6 +20,7 @@ from app.analytics.characters import (
 from app.analytics.commodity_cycles import analyze_commodity_cycles, compute_weekday_seasonality
 from app.analytics.crafting import analyze_crafting_and_concentration, rank_profession_trees
 from app.analytics.hard_floors import analyze_hard_floors
+from app.analytics.next_actions import build_next_actions, classify_recipe_acquisition
 from app.analytics.stats import compute_price_distribution, scalar_quantiles
 from app.characters.lua_parser import ImportedCharacter
 from app.db.pool import DualRolePools
@@ -319,10 +320,36 @@ class IngestorRepository:
                 """
             )
 
+            # Also link matching Recipe/Formula/Design/Pattern/Plans/Technique scroll items
+            cur_link_scrolls = await conn.execute(
+                """
+                WITH scroll_items AS (
+                    SELECT
+                        lower(
+                            regexp_replace(
+                                name,
+                                '^(Recipe|Formula|Design|Pattern|Plans|Technique|Schematic):\\s*',
+                                ''
+                            )
+                        ) AS norm_name,
+                        MAX(item_id) AS scroll_item_id
+                    FROM wow_ah.items
+                    WHERE item_class = 'Recipe'
+                    GROUP BY 1
+                )
+                UPDATE wow_ah.recipes rec
+                SET recipe_scroll_item_id = si.scroll_item_id
+                FROM scroll_items si
+                WHERE lower(rec.name) = si.norm_name
+                  AND rec.recipe_scroll_item_id IS NULL
+                """
+            )
+
             return {
                 "items_tiered": len(tier_updates),
                 "tiered_recipes_linked": int(cur_link_tiered.rowcount or 0),
                 "single_recipes_linked": int(cur_link_single.rowcount or 0),
+                "scrolls_linked": int(cur_link_scrolls.rowcount or 0),
             }
 
     async def import_companion_characters(
@@ -451,15 +478,21 @@ class IngestorRepository:
                         for rec in prof.recipes:
                             req_slots = [s for s in rec.slots if s.required]
                             has_exact_slots = len(req_slots) > 0
+                            acq_kind, acq_diff, _ = classify_recipe_acquisition(
+                                source_text=rec.source_text
+                            )
                             await cur.execute(
                                 """
                                 INSERT INTO wow_ah.recipes (
                                     recipe_id, profession_id, profession_name, skill_tier_id,
                                     skill_tier_name, name, crafted_item_id,
                                     crafted_qty_min, crafted_qty_max, concentration_cost,
-                                    has_unquantified_slots, unquantified_slot_names, updated_at
+                                    has_unquantified_slots, unquantified_slot_names,
+                                    source_text, acquisition_kind, acquisition_difficulty,
+                                    updated_at
                                 ) VALUES (
-                                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, '{}', now()
+                                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, '{}',
+                                    %s, %s, %s, now()
                                 )
                                 ON CONFLICT (recipe_id) DO UPDATE SET
                                     crafted_item_id = COALESCE(
@@ -476,6 +509,20 @@ class IngestorRepository:
                                         WHEN %s THEN FALSE
                                         ELSE wow_ah.recipes.has_unquantified_slots
                                     END,
+                                    source_text = CASE
+                                        WHEN EXCLUDED.source_text != '' THEN EXCLUDED.source_text
+                                        ELSE wow_ah.recipes.source_text
+                                    END,
+                                    acquisition_kind = CASE
+                                        WHEN EXCLUDED.source_text != ''
+                                        THEN EXCLUDED.acquisition_kind
+                                        ELSE wow_ah.recipes.acquisition_kind
+                                    END,
+                                    acquisition_difficulty = CASE
+                                        WHEN EXCLUDED.source_text != ''
+                                        THEN EXCLUDED.acquisition_difficulty
+                                        ELSE wow_ah.recipes.acquisition_difficulty
+                                    END,
                                     updated_at = now()
                                 """,
                                 (
@@ -490,6 +537,9 @@ class IngestorRepository:
                                     rec.quantity_max,
                                     rec.concentration_cost or None,
                                     not has_exact_slots,
+                                    rec.source_text,
+                                    acq_kind,
+                                    acq_diff,
                                     has_exact_slots,
                                 ),
                             )
@@ -1861,4 +1911,124 @@ class MarketReadRepository:
             proven_sales_by_item=proven,
             items_by_id=items_map,
             min_proven_trades=min_proven_trades,
+        )
+
+    async def get_next_actions(
+        self, *, days: int = 14, include_ru_realms: bool = False
+    ) -> dict[str, Any]:
+        cutoff = datetime.now(UTC) - timedelta(days=max(1, min(60, days)))
+        cutoff_current = datetime.now(UTC) - timedelta(hours=12)
+        async with self._conn() as conn:
+            recipe_rows = [
+                dict(r)
+                for r in await (await conn.execute("SELECT * FROM wow_ah.recipes")).fetchall()
+            ]
+            hrs_row = await (
+                await conn.execute(
+                    "SELECT COUNT(DISTINCT bucket_at)::INTEGER AS hrs "
+                    "FROM wow_ah.commodity_hourly_stats WHERE bucket_at >= %s",
+                    (cutoff,),
+                )
+            ).fetchone()
+            char_cnt_row = await (
+                await conn.execute("SELECT COUNT(*)::INTEGER AS c FROM wow_ah.characters")
+            ).fetchone()
+            learned_rows = await (
+                await conn.execute(
+                    "SELECT DISTINCT recipe_id FROM wow_ah.character_recipes WHERE learned"
+                )
+            ).fetchall()
+            char_prof_rows = [
+                dict(r)
+                for r in await (
+                    await conn.execute(
+                        "SELECT character_key, profession_name, skill_level, max_skill_level "
+                        "FROM wow_ah.character_professions"
+                    )
+                ).fetchall()
+            ]
+
+            scroll_ids = sorted(
+                {
+                    int(r["recipe_scroll_item_id"])
+                    for r in recipe_rows
+                    if r.get("recipe_scroll_item_id")
+                }
+            )
+            scroll_market: dict[int, dict[str, Any]] = {}
+            if scroll_ids:
+                sm_rows = await (
+                    await conn.execute(
+                        """
+                        SELECT
+                            c.item_id,
+                            MIN(c.min_buyout_copper) AS eu_min_copper,
+                            percentile_disc(0.50) WITHIN GROUP (
+                                ORDER BY c.min_buyout_copper
+                            ) AS eu_p50_copper,
+                            COUNT(DISTINCT c.connected_realm_id)::INTEGER AS realms_listed,
+                            (ARRAY_AGG(cr.primary_name ORDER BY c.min_buyout_copper ASC))[1]
+                                AS cheapest_realm_name,
+                            (ARRAY_AGG(cr.locale ORDER BY c.min_buyout_copper ASC))[1]
+                                AS cheapest_realm_locale
+                        FROM wow_ah.realm_item_current c
+                        LEFT JOIN wow_ah.connected_realms cr
+                            ON cr.connected_realm_id = c.connected_realm_id
+                        WHERE c.item_id = ANY(%s)
+                          AND c.bucket_at >= %s
+                          AND (%s OR replace(lower(COALESCE(cr.locale, '')), '_', '') != 'ruru')
+                        GROUP BY c.item_id
+                        """,
+                        (scroll_ids, cutoff_current, include_ru_realms),
+                    )
+                ).fetchall()
+                scroll_market = {int(r["item_id"]): dict(r) for r in sm_rows}
+
+        observed_hours = max(1, int(hrs_row["hrs"])) if hrs_row and hrs_row["hrs"] else 1
+        char_count = int(char_cnt_row["c"]) if char_cnt_row else 0
+        learned_ids = {int(r["recipe_id"]) for r in learned_rows}
+        proven = await self._load_proven_sales_window(days=days)
+        items_map = await self._load_items_map()
+        latest_comm = await self._load_commodity_latest_with_names()
+        tiers_by_name: dict[str, list[tuple[int, int | None]]] = defaultdict(list)
+        for row in latest_comm:
+            iid = int(row["item_id"])
+            imeta = items_map.get(iid) or {}
+            bname = str(imeta.get("base_item_name") or row.get("item_name") or "").strip().lower()
+            mc = int(row.get("min_copper") or 0)
+            if bname and mc > 0:
+                tiers_by_name[bname].append((mc, imeta.get("craft_tier")))
+        comm_by_name: dict[str, dict[str, Any]] = {}
+        for bname, pairs in tiers_by_name.items():
+            pairs.sort(key=lambda x: x[0])
+            comm_by_name[bname] = {
+                "cheapest_copper": pairs[0][0],
+                "cheapest_tier": pairs[0][1],
+                "other_tier_copper": pairs[-1][0] if len(pairs) > 1 else None,
+            }
+        dash = await self.get_dashboard_opportunities(per_strategy=3)
+        top_opps = [
+            *dash["concentration"],
+            *dash["hard_floors"],
+            *dash["arbitrage"],
+            *dash["commodity_cycles"],
+            *dash["crafting"],
+        ]
+        near_cap: list[dict[str, Any]] = []
+        if char_count > 0:
+            plans = await self.get_character_action_plans(days=days)
+            near_cap = list(plans.get("near_cap_alerts") or [])
+
+        return build_next_actions(
+            recipes=recipe_rows,
+            proven_sales_by_item=proven,
+            items_by_id=items_map,
+            scroll_market_by_item=scroll_market,
+            learned_recipe_ids=learned_ids,
+            observed_hours=observed_hours,
+            character_count=char_count,
+            near_cap_alerts=near_cap,
+            top_opportunities=top_opps,
+            character_professions=char_prof_rows,
+            commodity_latest_by_name=comm_by_name,
         )

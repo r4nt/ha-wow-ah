@@ -1,17 +1,13 @@
 """Strategy 2: Crafting & Concentration profit ranges strictly anchored to Tier-1 proven sales.
 
 INTEGRITY RULES FOR MODERN RETAIL (DRAGONFLIGHT / TWW / MIDNIGHT):
-  1. Standard Crafting ONLY evaluates recipes whose reagent quantities are 100% known
-     (`has_unquantified_slots == False`). Recipes with Blizzard `modified_crafting_slots`
-     (where Blizzard's API omits reagent quantities) are NEVER shown with fake partial-reagent
-     profits!
-  2. Concentration Value supports BOTH 3-tier (R2 -> R3) and Midnight 2-tier (T1 -> T2) crafts:
-     - When all reagent quantities are known (`has_unquantified_slots == False`), reports full
-       net craft profit `(high_tier_proven * 0.95 - reagents) / conc_cost`.
-     - When `modified_crafting_slots` quantities are omitted (`has_unquantified_slots == True`),
-       reagent costs cancel out in the incremental tier jump: reports the exact proven
-       incremental premium `(high_tier_proven - low_tier_proven) * 0.95 / conc_cost`, clearly
-       labeled as a tier-jump spread!
+  1. BOTH Standard Crafting AND Concentration ONLY emit profit opportunities when reagent
+     quantities are 100% verified (`has_unquantified_slots == False`, either from Blizzard's
+     API or upgraded via in-game `HaWowAhCompanion.lua` schematics).
+  2. We NEVER report unverified `T2 - T1` spreads as "profit" or "gold/min", because skill-up
+     crafters frequently dump T1 items below mat cost (e.g. T1 Weapon Enchants at 5g–444g when
+     reagents cost 900g+). Unverified recipes are routed to `/next-actions` so you know exactly
+     which professions to scan in-game first.
 """
 
 from __future__ import annotations
@@ -32,6 +28,7 @@ from app.domain.models import (
     SaleEvidenceTier,
     StrategyKind,
     format_gold,
+    opportunity_roi_time_sort_key,
 )
 
 
@@ -253,11 +250,14 @@ def analyze_crafting_and_concentration(
                     )
                 )
 
-        # 3. Concentration Value (supports both 3-tier T2->T3 and Midnight 2-tier T1->T2!)
+        # 3. Concentration Value — STRICTLY requires 100% verified reagent quantities!
+        #    Never fabricate net profit from (T2 - T1) when slotted reagent costs are unknown!
         if (
             str(recipe.get("profession_name") or "").strip().lower()
             in _NON_CONCENTRATION_PROFESSIONS
         ):
+            continue
+        if not reagents_complete or raw_reagent_cost <= 0:
             continue
         tier_pair = _concentration_tier_pair(recipe)
         if tier_pair is None:
@@ -266,13 +266,7 @@ def analyze_crafting_and_concentration(
         low_dist, _ = _get_dist(low_id)
         high_dist, (v25, v50, v75) = _get_dist(high_id)
         conc_cost = int(recipe.get("concentration_cost") or default_concentration_cost)
-        if (
-            conc_cost <= 0
-            or low_dist.n < min_proven_trades
-            or high_dist.n < min_proven_trades
-            or not low_dist.p50_copper
-            or not high_dist.p50_copper
-        ):
+        if conc_cost <= 0 or high_dist.n < min_proven_trades or not high_dist.p50_copper:
             continue
 
         full_bar_crafts = max(1, 1000 // conc_cost)
@@ -280,48 +274,16 @@ def analyze_crafting_and_concentration(
             "name"
         ) or f"{recipe['name']} ({jump_label})"
 
-        if reagents_complete and raw_reagent_cost > 0:
-            unit_conc_profit, _ = compute_profit_range(
-                effective_reagent_cost,
-                high_dist,
-                ah_cut_factor=AH_CUT_FACTOR,
-                output_qty=effective_output_qty,
-                batch_qty=1,
-            )
-            buy_cost_c = effective_reagent_cost
-            buy_ctx = f"Reagents + {conc_cost} Conc ({recipe['profession_name']})"
-            basis_mode = "full_net_profit"
-        else:
-            # Unquantified Blizzard modified_crafting_slots: reagent costs cancel out in the
-            # incremental jump from low_tier -> high_tier! Compute exact cross-quantile spread:
-            #   pessimistic = high_p10 * 0.95 - low_p75 * 0.95
-            #   median      = high_p50 * 0.95 - low_p50 * 0.95
-            #   optimistic  = high_p90 * 0.95 - low_p25 * 0.95
-            low_p25 = low_dist.p25_copper or low_dist.p50_copper
-            low_p50 = low_dist.p50_copper
-            low_p75 = low_dist.p75_copper or low_dist.p50_copper
-            high_p10 = high_dist.p10_copper or high_dist.p50_copper
-            high_p50 = high_dist.p50_copper
-            high_p90 = high_dist.p90_copper or high_dist.p50_copper
-
-            pess_delta = int(round((high_p10 - low_p75) * effective_output_qty * AH_CUT_FACTOR))
-            med_delta = int(round((high_p50 - low_p50) * effective_output_qty * AH_CUT_FACTOR))
-            opt_delta = int(round((high_p90 - low_p25) * effective_output_qty * AH_CUT_FACTOR))
-            opp_cost = int(round(low_p50 * effective_output_qty * AH_CUT_FACTOR))
-            unit_conc_profit = ProfitRange(
-                pessimistic_copper=pess_delta,
-                median_copper=med_delta,
-                optimistic_copper=opt_delta,
-                pessimistic_roi_pct=round((pess_delta / max(1, opp_cost)) * 100.0, 1),
-                median_roi_pct=round((med_delta / max(1, opp_cost)) * 100.0, 1),
-                optimistic_roi_pct=round((opt_delta / max(1, opp_cost)) * 100.0, 1),
-            )
-            buy_cost_c = opp_cost
-            buy_ctx = (
-                f"{jump_label} incremental premium (forgone low-tier net {format_gold(opp_cost)}; "
-                f"Blizzard omits slotted reagent qtys)"
-            )
-            basis_mode = "tier_jump_premium"
+        unit_conc_profit, _ = compute_profit_range(
+            effective_reagent_cost,
+            high_dist,
+            ah_cut_factor=AH_CUT_FACTOR,
+            output_qty=effective_output_qty,
+            batch_qty=1,
+        )
+        buy_cost_c = effective_reagent_cost
+        buy_ctx = f"Verified reagents + {conc_cost} Conc ({recipe['profession_name']})"
+        basis_mode = "full_net_profit"
 
         if unit_conc_profit.median_copper <= 0:
             continue
@@ -338,18 +300,14 @@ def analyze_crafting_and_concentration(
             median_roi_pct=unit_conc_profit.median_roi_pct,
             optimistic_roi_pct=unit_conc_profit.optimistic_roi_pct,
         )
-        flags = list(dict.fromkeys([*high_dist.flags, *low_dist.flags, *reagent_flags]))
-        sample_factor = min(1.0, min(low_dist.n, high_dist.n) / 50.0)
+        flags = list(dict.fromkeys([*high_dist.flags, *reagent_flags]))
+        sample_factor = min(1.0, high_dist.n / 50.0)
         pess_bonus = 0.25 if unit_conc_profit.pessimistic_copper > 0 else 0.0
         conf = round(
             max(0.10, min(0.98, 0.55 * sample_factor + 0.20 + pess_bonus - 0.10 * len(flags))),
             2,
         )
-        prefix = (
-            f"Spend {conc_cost} Conc ({full_bar_crafts}× / 4d) on {high_name}"
-            if basis_mode == "full_net_profit"
-            else f"{jump_label} Conc ({conc_cost} Conc, {full_bar_crafts}× / 4d) on {high_name}"
-        )
+        prefix = f"Spend {conc_cost} Conc ({full_bar_crafts}× / 4d) on {high_name}"
         concentration_opps.append(
             Opportunity(
                 strategy=StrategyKind.CONCENTRATION,
@@ -371,7 +329,7 @@ def analyze_crafting_and_concentration(
                 proven_daily_volume_p25=v25,
                 proven_daily_volume_p50=v50,
                 proven_daily_volume_p75=v75,
-                sample_size=min(low_dist.n, high_dist.n),
+                sample_size=high_dist.n,
                 confidence_score=conf,
                 manipulation_flags=flags,
                 details={
@@ -394,20 +352,8 @@ def analyze_crafting_and_concentration(
             )
         )
 
-    crafting_opps.sort(
-        key=lambda o: (
-            o.unit_profit.pessimistic_copper > 0,
-            o.confidence_score * max(0, o.batch_profit.median_copper),
-        ),
-        reverse=True,
-    )
-    concentration_opps.sort(
-        key=lambda o: (
-            o.unit_profit.pessimistic_copper > 0,
-            o.details["copper_per_concentration"]["median"] * o.confidence_score,
-        ),
-        reverse=True,
-    )
+    crafting_opps.sort(key=opportunity_roi_time_sort_key, reverse=True)
+    concentration_opps.sort(key=opportunity_roi_time_sort_key, reverse=True)
     return crafting_opps[:limit], concentration_opps[:limit]
 
 
@@ -610,17 +556,23 @@ def rank_profession_trees(
         daily_gold = int(round(sum(x["t2_daily_gold_copper"] for x in entries)))
         daily_units = round(sum(x["t2_daily_units"] for x in entries), 1)
         total_n = sum(int(x["high_n"]) for x in entries)
-        # 2-minute session every 4 days -> copper/min vs casual 4-delves/hr baseline
-        delve_mult = round((bar_p50 / 2.0) / delve_base, 1) if bar_p50 > 0 else 0.0
+        verified_count = sum(1 for x in entries if not x["has_unquantified_slots"])
+        is_verified = verified_count > 0 and not best["has_unquantified_slots"]
+        # Only show Delve profit multiplier when reagent costs are verified (never on raw spreads!)
+        delve_mult = (
+            round((bar_p50 / 2.0) / delve_base, 1) if (is_verified and bar_p50 > 0) else None
+        )
         caveat = (
-            "1× conservative unit spread (actual flasks/potions often craft 2×–5× + Multicraft)"
-            if prof == "Alchemy" and best["has_unquantified_slots"]
+            "Reagent costs unverified (Blizzard API omits slots) — spread only, NOT net profit"
+            if not is_verified
             else ""
         )
         return {
             "profession_name": prof,
             "tree_name": tree,
             "active_recipes": len(entries),
+            "verified_recipes": verified_count,
+            "is_verified": is_verified,
             "profitable_recipes": len(pos),
             "best_spread_p25_copper": best["spread_p25"],
             "best_spread_p50_copper": best["spread_p50"],
@@ -647,9 +599,9 @@ def rank_profession_trees(
     professions = [_summarize_group(prof, None, entries) for prof, entries in by_prof.items()]
     professions.sort(
         key=lambda p: (
-            p["profitable_recipes"] > 0,
-            p["top3_bar_p50_copper"],
+            p["is_verified"],
             p["eu_t2_daily_gold_copper"],
+            p["top3_bar_p50_copper"],
         ),
         reverse=True,
     )
@@ -661,8 +613,9 @@ def rank_profession_trees(
     ]
     trees.sort(
         key=lambda t: (
-            t["best_bar_p50_copper"],
+            t["is_verified"],
             t["eu_t2_daily_gold_copper"],
+            t["best_bar_p50_copper"],
         ),
         reverse=True,
     )

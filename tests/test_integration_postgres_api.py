@@ -84,6 +84,7 @@ def pg_settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
         "0004_characters_and_knowledge",
         "0005_sale_list_time",
         "0006_realm_bulk_depth",
+        "0007_recipe_acquisition",
     ]
     # Running migrations a second time is idempotent
     assert run_migrations(cfg, max_wait_sec=15.0) == []
@@ -346,6 +347,7 @@ async def test_ingress_ui_and_agent_rest_mcp_end_to_end(
         async with httpx.AsyncClient(transport=transport_ing, base_url="http://test") as client:
             for path in (
                 "/",
+                "/next-actions",
                 "/commodities",
                 "/item/212277",
                 "/crafting",

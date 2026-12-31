@@ -14,6 +14,7 @@ from app.domain.models import (
     SaleEvidenceTier,
     StrategyKind,
     format_gold,
+    opportunity_roi_time_sort_key,
 )
 
 
@@ -302,11 +303,5 @@ def analyze_hard_floors(
                 )
             )
 
-    opportunities.sort(
-        key=lambda o: (
-            o.evidence_tier == SaleEvidenceTier.HARD_FLOOR,
-            o.batch_profit.pessimistic_copper,
-        ),
-        reverse=True,
-    )
+    opportunities.sort(key=opportunity_roi_time_sort_key, reverse=True)
     return opportunities[:limit]

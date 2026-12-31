@@ -237,6 +237,7 @@ class ImportedRecipe(BaseModel):
     recipe_id: int = Field(gt=0)
     name: str
     learned: bool = False
+    source_text: str = ""
     output_item_id: int = 0
     quantity_min: float = 1.0
     quantity_max: float = 1.0
@@ -378,6 +379,7 @@ def parse_companion_db(raw_lua: str) -> list[ImportedCharacter]:
                             recipe_id=int(rdata["recipe_id"]),
                             name=str(rdata.get("name") or f"Recipe #{rdata['recipe_id']}"),
                             learned=bool(rdata.get("learned", False)),
+                            source_text=str(rdata.get("source_text") or "").strip(),
                             output_item_id=int(rdata.get("output_item_id") or 0),
                             quantity_min=float(rdata.get("quantity_min") or 1.0),
                             quantity_max=float(rdata.get("quantity_max") or 1.0),

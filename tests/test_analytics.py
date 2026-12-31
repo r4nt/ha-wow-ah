@@ -8,8 +8,17 @@ from app.analytics.arbitrage import analyze_cross_realm_arbitrage
 from app.analytics.commodity_cycles import analyze_commodity_cycles
 from app.analytics.crafting import analyze_crafting_and_concentration, rank_profession_trees
 from app.analytics.hard_floors import analyze_hard_floors
+from app.analytics.next_actions import build_next_actions, classify_recipe_acquisition
 from app.analytics.stats import compute_price_distribution, wilson_score_interval
-from app.domain.models import ManipulationFlag, SaleEvidenceTier
+from app.domain.models import (
+    CasualEffort,
+    ManipulationFlag,
+    Opportunity,
+    ProfitRange,
+    SaleEvidenceTier,
+    StrategyKind,
+    opportunity_roi_time_sort_key,
+)
 
 
 def test_price_distribution_is_immune_to_single_listing_10m_gold_outlier() -> None:
@@ -191,13 +200,10 @@ def test_midnight_2tier_unquantified_slots_excluded_from_crafting_but_valid_for_
         proven_sales_by_item=proven,
         items_by_id=items,
     )
-    # Standard crafting MUST NOT hallucinate profit with missing slotted reagent quantities!
+    # BOTH Standard Crafting AND Concentration MUST refuse to fabricate net profit when
+    # slotted reagent quantities are missing (prevents fake profit when T1 is dumped at a loss!).
     assert craft == []
-    # Concentration jump (T1->T2) IS mathematically exact: (84g - 10g) * 0.95 = 70.3g / 150 conc
-    assert len(conc) == 1
-    assert conc[0].details["basis_mode"] == "tier_jump_premium"
-    assert conc[0].details["jump_label"] == "T1->T2"
-    assert conc[0].unit_profit.median_copper == int(round((840_000 - 100_000) * 0.95))
+    assert conc == []
 
     # Gathering professions (e.g. Skinning) must NOT appear as Concentration crafts!
     skinning_rec = [{**recipes[0], "recipe_id": 52022, "profession_name": "Skinning"}]
@@ -210,8 +216,8 @@ def test_midnight_2tier_unquantified_slots_excluded_from_crafting_but_valid_for_
     )
     assert skin_conc == []
 
-    # Profession tree rankings should rank Enchanting Weapon Enchants ahead of Alchemy Potions
-    # and completely exclude Skinning!
+    # Profession tree rankings flag unverified mats honestly (no fake delve multiple!),
+    # rank by EU T2 daily turnover, and completely exclude Skinning!
     tree_recs = [
         {
             "recipe_id": 52947,
@@ -263,8 +269,57 @@ def test_midnight_2tier_unquantified_slots_excluded_from_crafting_but_valid_for_
     )
     assert [t["profession_name"] for t in ranking["trees"]] == ["Enchanting", "Alchemy"]
     assert ranking["trees"][0]["tree_name"] == "Weapon Enchants"
-    assert ranking["trees"][0]["best_bar_p50_copper"] > 60_000_000  # >6,000g/bar
+    assert ranking["trees"][0]["is_verified"] is False
+    assert ranking["trees"][0]["delve_multiple_p50"] is None  # Never fake delves on unverified!
     assert all(p["profession_name"] != "Skinning" for p in ranking["professions"])
+
+    # Next Actions ranks professions to scan by unverified EU T2 turnover & classifies recipe costs!
+    assert classify_recipe_acquisition(source_text="Vendor: Silvermoon (Renown 14)")[:2] == (
+        "renown_vendor",
+        "hard",
+    )
+    assert classify_recipe_acquisition(
+        scroll_name="Formula: Enchant Weapon - Worldsoul Cradle",
+        scroll_eu_min_copper=358_000_000,
+        scroll_eu_p50_copper=699_940_000,
+        scroll_realms_listed=57,
+    )[:2] == ("ah_boe_drop", "hard")
+    actions = build_next_actions(
+        recipes=[
+            {
+                **tree_recs[0],
+                "recipe_scroll_item_id": 256750,
+                "source_text": "",
+            },
+            recipes[0],
+        ],
+        proven_sales_by_item=tree_proven,
+        items_by_id={
+            **tree_items,
+            256750: {"name": "Formula: Enchant Weapon - Jan'alai's Precision"},
+        },
+        scroll_market_by_item={
+            256750: {
+                "eu_min_copper": 358_000_000,
+                "eu_p50_copper": 699_940_000,
+                "realms_listed": 57,
+                "cheapest_realm_name": "Blackhand",
+                "cheapest_realm_locale": "deDE",
+            }
+        },
+        learned_recipe_ids=set(),
+        observed_hours=24,
+        character_count=0,
+        near_cap_alerts=[],
+    )
+    assert actions["profession_scan_queue"][0]["profession_name"] == "Enchanting"
+    assert actions["recipe_acquisition_guide"][0]["acquisition_difficulty"] == "hard"
+    assert actions["recipe_acquisition_guide"][0]["scroll_cheapest_realm"] == "Blackhand"
+    # Ledger includes both missing-data unlock AND Option A/B profession leveling playbooks!
+    assert len(actions["ledger"]) >= 2
+    playbooks = [i for i in actions["ledger"] if i["category"] == "LEVELING PLAYBOOK"]
+    assert len(playbooks) >= 1
+    assert len(playbooks[0]["options"]) == 2
 
 
 def test_cross_realm_arbitrage_rejects_tsm_walls_and_requires_vanished_price_history() -> None:
@@ -793,3 +848,75 @@ def test_hard_floors_detects_vendor_floor_and_vendor_shuffle() -> None:
     assert all(
         o.unit_profit.pessimistic_copper == o.unit_profit.optimistic_copper > 0 for o in opps
     )
+
+
+def test_opportunity_roi_time_sort_key_orders_by_velocity_adjusted_gold_per_min() -> None:
+    dist = compute_price_distribution([(10_000_000, 10)])
+    fast_conc = Opportunity(
+        strategy=StrategyKind.CONCENTRATION,
+        item_id=1,
+        item_name="Fast Enchant",
+        evidence_tier=SaleEvidenceTier.TIER1_PROVEN_PARTIAL,
+        casual_effort=CasualEffort.TRIVIAL,
+        action_summary="2m conc",
+        buy_cost_copper=1_000_000,
+        buy_cost_context="conc",
+        sell_distribution=dist,
+        unit_profit=ProfitRange(
+            pessimistic_copper=2_500_000, median_copper=2_600_000, optimistic_copper=2_700_000
+        ),
+        batch_qty=6,
+        batch_profit=ProfitRange(
+            pessimistic_copper=15_000_000, median_copper=15_600_000, optimistic_copper=16_200_000
+        ),
+        sample_size=10,
+        confidence_score=0.8,
+    )
+    fast_bag = Opportunity(
+        strategy=StrategyKind.CROSS_REALM_ARBITRAGE,
+        item_id=2,
+        item_name="Fast Bag",
+        evidence_tier=SaleEvidenceTier.TIER3_INFERRED_DISAPPEARANCE,
+        casual_effort=CasualEffort.MODERATE,
+        action_summary="4.7d bag",
+        buy_cost_copper=800_000,
+        buy_cost_context="bulk",
+        sell_distribution=dist,
+        unit_profit=ProfitRange(
+            pessimistic_copper=300_000, median_copper=700_000, optimistic_copper=900_000
+        ),
+        batch_qty=25,
+        batch_profit=ProfitRange(
+            pessimistic_copper=7_500_000, median_copper=17_500_000, optimistic_copper=22_500_000
+        ),
+        sample_size=50,
+        confidence_score=0.7,
+        details={"expected_batch_sell_days": 4.7},
+    )
+    slow_cache = Opportunity(
+        strategy=StrategyKind.CROSS_REALM_ARBITRAGE,
+        item_id=3,
+        item_name="21-Day Cache",
+        evidence_tier=SaleEvidenceTier.TIER3_INFERRED_DISAPPEARANCE,
+        casual_effort=CasualEffort.MODERATE,
+        action_summary="21d cache",
+        buy_cost_copper=40_000_000,
+        buy_cost_context="bulk",
+        sell_distribution=dist,
+        unit_profit=ProfitRange(
+            pessimistic_copper=6_000_000, median_copper=15_000_000, optimistic_copper=20_000_000
+        ),
+        batch_qty=4,
+        batch_profit=ProfitRange(
+            pessimistic_copper=24_000_000, median_copper=60_000_000, optimistic_copper=80_000_000
+        ),
+        sample_size=30,
+        confidence_score=0.7,
+        details={"expected_batch_sell_days": 21.0},
+    )
+    ordered = sorted(
+        [slow_cache, fast_bag, fast_conc], key=opportunity_roi_time_sort_key, reverse=True
+    )
+    # 1. fast_conc (~780g/m in 2m, 1d), 2. fast_bag (~140g/m in 12.5m, 4.7d),
+    # 3. slow_cache (6,000g / 3wks = 2,000g/wk / 17m = ~118g/m·wk)
+    assert [o.item_name for o in ordered] == ["Fast Enchant", "Fast Bag", "21-Day Cache"]

@@ -141,6 +141,37 @@ button.secondary:hover { background: #2c384a; }
 button.danger { background: #991b1b; }
 button.danger:hover { background: #7f1d1d; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 1rem; }
+.ledger-item {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 0.85rem;
+}
+.ledger-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.ledger-title { font-size: 0.98rem; margin-left: 0.35rem; }
+.ledger-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.ledger-why { margin: 0.45rem 0 0.65rem; font-size: 0.86rem; }
+.options-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0.7rem;
+}
+.option-box {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.65rem 0.8rem;
+}
+.option-label { font-weight: 600; color: var(--cyan); font-size: 0.84rem; margin-bottom: 0.35rem; }
+.option-steps { margin: 0; padding-left: 1.15rem; font-size: 0.84rem; color: var(--text); }
+.option-steps li { margin-bottom: 0.25rem; }
 .svg-chart { width: 100%; height: auto; background: #0b1017; border-radius: 8px; border: 1px solid var(--border); }
 pre.codebox {
   background: #0b1017;

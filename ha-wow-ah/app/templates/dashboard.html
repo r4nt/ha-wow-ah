@@ -33,28 +33,22 @@
   </div>
 </div>
 
+{% for grp in dashboard_groups %}
 <div class="card">
-  <h2>1. Risk-Free Hard Floors &amp; Deterministic Shuffles</h2>
-  {{ m.opportunity_table(opps.hard_floors, base, "No below-vendor items or profitable shuffles right now.") }}
+  <h2>
+    {{ loop.index }}. {{ grp.title }}
+    {% if grp.best_tv %}
+      {% set btv = grp.best_tv %}
+      {% if btv.delve_multiple_p50 >= 3.0 %}
+        <span class="badge badge-tv-great">Top: {{ btv.effective_copper_per_min | gold }}/m · {{ "%.1f"|format(btv.delve_multiple_p50) }}&times; delves</span>
+      {% elif btv.delve_multiple_p50 >= 1.0 %}
+        <span class="badge badge-tv-ok">Top: {{ btv.effective_copper_per_min | gold }}/m · {{ "%.1f"|format(btv.delve_multiple_p50) }}&times; delves</span>
+      {% else %}
+        <span class="badge badge-tv-low">Top: {{ btv.effective_copper_per_min | gold }}/m · {{ "%.1f"|format(btv.delve_multiple_p50) }}&times; delves</span>
+      {% endif %}
+    {% endif %}
+  </h2>
+  {{ m.opportunity_table(grp["items"], base, grp.empty_msg) }}
 </div>
-
-<div class="card">
-  <h2>2. Top Casual Concentration Crafts (2-Minute Sessions Every 4 Days)</h2>
-  {{ m.opportunity_table(opps.concentration, base, "No tiered recipes with enough Tier-1 proven R2 & R3 sales yet.") }}
-</div>
-
-<div class="card">
-  <h2>3. Commodity Cycles &amp; Dip-Buying (Tier-1 Proven Partial-Stack Sales Only)</h2>
-  {{ m.opportunity_table(opps.commodity_cycles, base, "Waiting for more hourly snapshots to accumulate Tier-1 proven sales.") }}
-</div>
-
-<div class="card">
-  <h2>4. Standard Crafting Profit Ranges (0% Proc Conservative Baseline)</h2>
-  {{ m.opportunity_table(opps.crafting, base, "No profitable crafts at 0% Resourcefulness/Multicraft baseline.") }}
-</div>
-
-<div class="card">
-  <h2>5. Cross-Realm EU Warband Bank Arbitrage (Bulk-Depth Aware · Tier-3 Inferred)</h2>
-  {{ m.opportunity_table(opps.arbitrage, base, "No cross-realm deals meeting strict >=10-realm EU coverage, real bulk depth, & >=1,500g batch profit thresholds.") }}
-</div>
+{% endfor %}
 {% endblock %}

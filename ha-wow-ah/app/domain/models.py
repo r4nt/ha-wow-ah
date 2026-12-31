@@ -150,6 +150,7 @@ class TimeValueEstimate(BaseModel):
     optimistic_copper_per_min: int
     pessimistic_copper_per_week: int | None = None
     median_copper_per_week: int | None = None
+    effective_copper_per_min: int = 0  # Velocity-adjusted g/min = (g/wk) / active_minutes
     delve_multiple_p10: float
     delve_multiple_p50: float
     beats_delves: bool
@@ -245,6 +246,11 @@ class Opportunity(BaseModel):
             p10_cpw = int(round(self.batch_profit.pessimistic_copper / weeks))
             p50_cpw = int(round(self.batch_profit.median_copper / weeks))
 
+        eff_cpm = int(
+            round(
+                (p50_cpw if p50_cpw is not None else self.batch_profit.median_copper) / total_mins
+            )
+        )
         repeat_total = round(repeat_base_mins + repost_mins, 1) if repeat_base_mins else None
         return TimeValueEstimate(
             estimated_minutes=total_mins,
@@ -256,6 +262,7 @@ class Opportunity(BaseModel):
             optimistic_copper_per_min=p90_cpm,
             pessimistic_copper_per_week=p10_cpw,
             median_copper_per_week=p50_cpw,
+            effective_copper_per_min=eff_cpm,
             delve_multiple_p10=round(p10_cpm / base, 1),
             delve_multiple_p50=round(p50_cpm / base, 1),
             beats_delves=p50_cpm >= CASUAL_DELVE_BASELINE_COPPER_PER_MIN,
@@ -266,6 +273,24 @@ class Opportunity(BaseModel):
                 else None
             ),
         )
+
+
+def opportunity_roi_time_sort_key(opp: Opportunity) -> tuple[bool, int, int, float, int]:
+    """Unified ROI/time ranking key (higher is better):
+    1. Positive pessimistic profit (safe at p10) ahead of speculative plays
+    2. Velocity-adjusted median gold/min: (gold/week) / active_minutes (incl. alt setup + reposts)
+    3. Pessimistic gold/min
+    4. Confidence score
+    5. Sample size
+    """
+    tv = opp.time_value
+    return (
+        opp.batch_profit.pessimistic_copper > 0,
+        tv.effective_copper_per_min,
+        tv.pessimistic_copper_per_min,
+        opp.confidence_score,
+        opp.sample_size,
+    )
 
 
 class ShuffleRuleInput(BaseModel):

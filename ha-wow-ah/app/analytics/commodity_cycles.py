@@ -15,6 +15,7 @@ from app.domain.models import (
     SaleEvidenceTier,
     StrategyKind,
     format_gold,
+    opportunity_roi_time_sort_key,
 )
 
 WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -207,11 +208,5 @@ def analyze_commodity_cycles(
             )
         )
 
-    opportunities.sort(
-        key=lambda o: (
-            o.unit_profit.pessimistic_copper > 0,
-            o.confidence_score * max(0, o.batch_profit.median_copper),
-        ),
-        reverse=True,
-    )
+    opportunities.sort(key=opportunity_roi_time_sort_key, reverse=True)
     return opportunities[:limit]
