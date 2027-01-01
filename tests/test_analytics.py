@@ -850,6 +850,130 @@ def test_hard_floors_detects_vendor_floor_and_vendor_shuffle() -> None:
     )
 
 
+def test_hard_floors_auto_detects_10x_mote_transforms_and_clean_darkmoon_decks() -> None:
+    now = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+    # 10x Mote of Life (1g 80s) -> 1x Primal Life (live ask 170g, T1 proven 200g -> capped at 170g!)
+    # 8 Blood cards (~115g) -> Darkmoon Deck: Blood (clean 34% cancels, 686g p50 -> PASS!)
+    # And 8 cards of Rot (total ~112g) -> Darkmoon Deck: Rot (94% cancels -> REJECT!)
+    ranks = ("Ace", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight")
+    items: dict[int, dict[str, object]] = {
+        22575: {"name": "Mote of Life", "sell_price_copper": 0},
+        21886: {"name": "Primal Life", "sell_price_copper": 0},
+        245855: {"name": "Darkmoon Deck: Blood", "sell_price_copper": 0},
+        245846: {"name": "Darkmoon Deck: Rot", "sell_price_copper": 0},
+    }
+    comm_latest: list[dict[str, object]] = [
+        {
+            "item_id": 22575,
+            "min_copper": 15_000,
+            "cost_buy_10_copper": 16_000,
+            "cost_buy_100_copper": 18_000,
+            "depth_10pct_qty": 120,
+        },
+        {
+            "item_id": 21886,
+            "min_copper": 1_700_000,
+            "cost_buy_10_copper": 1_710_000,
+            "cost_buy_100_copper": 1_720_000,
+            "depth_10pct_qty": 90,
+        },
+    ]
+    for idx, r in enumerate(ranks):
+        bid = 245856 + idx
+        rid = 245847 + idx
+        items[bid] = {"name": f"{r} of Blood", "sell_price_copper": 0}
+        items[rid] = {"name": f"{r} of Rot", "sell_price_copper": 0}
+        price = 900_000 if r == "Ace" else 35_000
+        comm_latest.append(
+            {
+                "item_id": bid,
+                "min_copper": price,
+                "cost_buy_10_copper": price,
+                "depth_10pct_qty": 15,
+            }
+        )
+        comm_latest.append(
+            {
+                "item_id": rid,
+                "min_copper": price,
+                "cost_buy_10_copper": price,
+                "depth_10pct_qty": 15,
+            }
+        )
+
+    proven = {
+        21886: [
+            {
+                "bucket_at": now - timedelta(hours=i),
+                "unit_price_copper": 2_000_000,
+                "trade_count": 2,
+                "units_sold": 30,
+            }
+            for i in range(6)
+        ]
+    }
+    deck_ps = {
+        245855: {
+            "vanished_14d": 43,
+            "vanished_realms_14d": 23,
+            "cancel_ratio_14d": 0.34,
+            "observed_hours_14d": 16,
+            "avg_active_listings": 500.0,
+            "sale_p25_copper": 3_990_000,
+            "sale_p50_copper": 6_860_000,
+            "sale_p75_copper": 15_490_000,
+        },
+        245846: {
+            "vanished_14d": 18,
+            "vanished_realms_14d": 11,
+            "cancel_ratio_14d": 0.94,  # Cancel-war trap -> MUST reject!
+            "observed_hours_14d": 16,
+            "avg_active_listings": 500.0,
+            "sale_p25_copper": 2_850_000,
+            "sale_p50_copper": 4_440_000,
+            "sale_p75_copper": 8_980_000,
+        },
+    }
+    deck_realms = {
+        245855: [
+            {
+                "connected_realm_id": i,
+                "item_id": 245855,
+                "min_buyout_copper": 10_000_000 + i * 100_000,
+            }
+            for i in range(1, 20)
+        ],
+        245846: [
+            {
+                "connected_realm_id": i,
+                "item_id": 245846,
+                "min_buyout_copper": 10_000_000 + i * 100_000,
+            }
+            for i in range(1, 20)
+        ],
+    }
+    realms = {i: {"primary_name": f"Realm-{i}", "locale": "deDE"} for i in range(1, 20)}
+
+    opps = analyze_hard_floors(
+        commodity_latest=comm_latest,
+        realm_current_rows=[],
+        items_by_id=items,
+        realms_by_id=realms,
+        shuffle_rules=[],
+        proven_sales_by_item=proven,
+        deck_probable_sales=deck_ps,
+        deck_realm_rows_by_item=deck_realms,
+        observed_hours=24,
+    )
+    by_id = {o.item_id: o for o in opps}
+    assert 21886 in by_id  # 10x Mote of Life -> Primal Life
+    assert by_id[21886].sell_distribution.p50_copper == 1_700_000  # Capped at live ask 170g!
+    assert by_id[21886].evidence_tier == SaleEvidenceTier.TIER1_PROVEN_PARTIAL
+    assert 245855 in by_id  # Clean Darkmoon Deck: Blood
+    assert by_id[245855].evidence_tier == SaleEvidenceTier.TIER3_INFERRED_DISAPPEARANCE
+    assert 245846 not in by_id  # 94% cancel-war Darkmoon Deck: Rot MUST be rejected!
+
+
 def test_opportunity_roi_time_sort_key_orders_by_velocity_adjusted_gold_per_min() -> None:
     dist = compute_price_distribution([(10_000_000, 10)])
     fast_conc = Opportunity(

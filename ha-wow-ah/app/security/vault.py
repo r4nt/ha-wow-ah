@@ -135,9 +135,10 @@ class _ScopedSecretVault(SecretVault):
 
 
 class AgentTokenManager:
-    """Generates, rotates, and verifies the scoped AGENT_TOKEN with in-memory hash caching."""
+    """Generates, rotates, and verifies a scoped Bearer token with in-memory hash caching."""
 
     NAMESPACE = "agent_token"
+    TOKEN_PREFIX = "haw_"  # noqa: S105
 
     def __init__(self, vault: SecretVault) -> None:
         self._vault = vault
@@ -162,18 +163,24 @@ class AgentTokenManager:
         return bool(record and record.get("hash") and record.get("salt"))
 
     def rotate_token(self) -> str:
-        plaintext = f"haw_{secrets.token_urlsafe(36)}"
+        plaintext = f"{self.TOKEN_PREFIX}{secrets.token_urlsafe(36)}"
         salt = secrets.token_hex(16)
         digest = self._hash(plaintext, salt)
-        record = {"salt": salt, "hash": digest, "prefix": plaintext[:10]}
+        record = {"salt": salt, "hash": digest, "prefix": plaintext[: len(self.TOKEN_PREFIX) + 6]}
         self._vault.set_json(self.NAMESPACE, record)
         self._cached_record = record
         self._cached_stat = self._vault.get_stat_key(self.NAMESPACE)
         return plaintext
 
+    def revoke_token(self) -> None:
+        record: dict[str, Any] = {"salt": "", "hash": "", "prefix": ""}
+        self._vault.set_json(self.NAMESPACE, record)
+        self._cached_record = record
+        self._cached_stat = self._vault.get_stat_key(self.NAMESPACE)
+
     def get_token_prefix(self) -> str | None:
         record = self._load_record()
-        if not record:
+        if not record or not record.get("hash"):
             return None
         prefix = record.get("prefix")
         return str(prefix) if prefix else None
@@ -182,7 +189,7 @@ class AgentTokenManager:
         if not candidate:
             return False
         record = self._load_record()
-        if not record or "salt" not in record or "hash" not in record:
+        if not record or not record.get("salt") or not record.get("hash"):
             return False
         expected = str(record["hash"])
         actual = self._hash(candidate, str(record["salt"]))
@@ -191,6 +198,13 @@ class AgentTokenManager:
     @staticmethod
     def _hash(token: str, salt: str) -> str:
         return hashlib.sha256(f"{salt}:{token}".encode()).hexdigest()
+
+
+class CompanionTokenManager(AgentTokenManager):
+    """Write-only scoped upload token exclusively for POST /api/v1/companion/import."""
+
+    NAMESPACE = "companion_upload_token"
+    TOKEN_PREFIX = "haw_sync_"  # noqa: S105
 
 
 class BlizzardCredentialStore:

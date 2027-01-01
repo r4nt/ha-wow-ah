@@ -37,6 +37,44 @@
 </div>
 
 <div class="card">
+  <h2>Automated Gaming-PC Sync (Dedicated Upload Token)</h2>
+  <p class="muted">
+    Instead of manually uploading through Home Assistant Ingress, generate a dedicated
+    <code>COMPANION_UPLOAD_TOKEN</code> for <code>POST :{{ settings.agent_port }}/api/v1/companion/import</code>.
+    <strong>Scope isolation:</strong> this token is strictly <em>write-only</em> for
+    <code>HaWowAhCompanion.lua</code> imports and is rejected (<code>401</code>) on all read-only
+    <code>/api/v1/*</code> &amp; <code>/mcp</code> endpoints (and your read-only <code>AGENT_TOKEN</code>
+    is rejected on this upload endpoint).
+  </p>
+  {% if new_sync_token %}
+    <div class="banner ok" style="margin-bottom:0.75rem;">
+      <strong>New COMPANION_UPLOAD_TOKEN (copy now — shown once):</strong>
+      <div class="mono" style="margin-top:0.35rem; word-break:break-all;">{{ new_sync_token }}</div>
+    </div>
+  {% elif sync_token_prefix %}
+    <p>Status: <span class="badge badge-floor">ACTIVE</span> · Prefix: <code class="mono">{{ sync_token_prefix }}…</code></p>
+  {% else %}
+    <p>Status: <span class="badge badge-list">DISABLED</span> · <span class="muted">No upload token active (automated uploads return 401).</span></p>
+  {% endif %}
+  <div style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.85rem;">
+    <form method="post" action="{{ base }}/characters/sync-token/rotate">
+      <button type="submit">{% if sync_token_prefix %}Rotate Upload Token{% else %}Generate Upload Token{% endif %}</button>
+    </form>
+    {% if sync_token_prefix %}
+      <form method="post" action="{{ base }}/characters/sync-token/revoke">
+        <button type="submit" class="secondary">Revoke Token</button>
+      </form>
+    {% endif %}
+  </div>
+  <pre class="codebox"># Run on one or more gaming PCs (auto-discovers ALL WoW accounts in each _retail_ dir; repeat --wow-retail-dir for multiple installs/people):
+python sync_savedvars.py \
+  --wow-retail-dir "&lt;WoW&gt;/_retail_" \
+  --url "http://&lt;home-assistant-ip&gt;:{{ settings.agent_port }}/api/v1/companion/import" \
+  --token-file "~/.config/ha-wow-ah/sync-token" \
+  --watch</pre>
+</div>
+
+<div class="card">
   <h2>Alt Live Concentration &amp; Immediate Craft Queue</h2>
   {% if not plans.characters %}
     <p class="muted">No characters imported yet. Install <code>HaWowAhCompanion</code>, open your professions once, <code>/reload</code>, and upload <code>HaWowAhCompanion.lua</code> above.</p>

@@ -366,6 +366,19 @@ class IngestorRepository:
         async with self._pools.ingestor_conn() as conn, conn.transaction(), conn.cursor() as cur:
             for ch in characters:
                 await cur.execute(
+                    "SELECT last_import_at FROM wow_ah.characters WHERE character_key = %s",
+                    (ch.character_key,),
+                )
+                existing_row = await cur.fetchone()
+                if (
+                    existing_row is not None
+                    and existing_row["last_import_at"] is not None
+                    and existing_row["last_import_at"] > ch.updated_at
+                ):
+                    # Stale snapshot from another PC/account backup — do not clobber newer state.
+                    continue
+
+                await cur.execute(
                     """
                     INSERT INTO wow_ah.characters (
                         character_key, name, realm, region, class_name, level, last_import_at
@@ -1751,6 +1764,7 @@ class MarketReadRepository:
 
     async def find_hard_floor_opportunities(self, *, limit: int = 40) -> list[Opportunity]:
         cutoff = datetime.now(UTC) - timedelta(hours=12)
+        cutoff_14d = datetime.now(UTC) - timedelta(days=14)
         async with self._conn() as conn:
             realm_rows = await (
                 await conn.execute(
@@ -1768,6 +1782,45 @@ class MarketReadRepository:
             shuffle_rows = await (
                 await conn.execute("SELECT * FROM wow_ah.shuffle_rules WHERE enabled")
             ).fetchall()
+            deck_ps_rows = await (
+                await conn.execute(
+                    """
+                    SELECT *
+                    FROM wow_ah.v_probable_realm_sales
+                    WHERE item_name LIKE 'Darkmoon Deck: %%'
+                    """
+                )
+            ).fetchall()
+            deck_ids = sorted({int(r["item_id"]) for r in deck_ps_rows})
+            deck_realm_rows: list[dict[str, Any]] = []
+            if deck_ids:
+                deck_realm_rows = [
+                    dict(r)
+                    for r in await (
+                        await conn.execute(
+                            """
+                            SELECT connected_realm_id, item_id, min_buyout_copper
+                            FROM wow_ah.realm_item_current
+                            WHERE bucket_at >= %s AND item_id = ANY(%s)
+                            """,
+                            (cutoff, deck_ids),
+                        )
+                    ).fetchall()
+                ]
+            hrs_row = await (
+                await conn.execute(
+                    "SELECT COUNT(DISTINCT bucket_at)::INTEGER AS hrs "
+                    "FROM wow_ah.commodity_hourly_stats WHERE bucket_at >= %s",
+                    (cutoff_14d,),
+                )
+            ).fetchone()
+
+        deck_ps_map = {int(r["item_id"]): dict(r) for r in deck_ps_rows}
+        deck_realms_by_item: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        for dr in deck_realm_rows:
+            deck_realms_by_item[int(dr["item_id"])].append(dr)
+        observed_hours = max(1, int(hrs_row["hrs"])) if hrs_row and hrs_row["hrs"] else 1
+
         comm_latest = await self._load_commodity_latest_with_names()
         items_map = await self._load_items_map()
         realms_map = await self._load_realms_map()
@@ -1779,6 +1832,9 @@ class MarketReadRepository:
             realms_by_id=realms_map,
             shuffle_rules=[dict(r) for r in shuffle_rows],
             proven_sales_by_item=proven,
+            deck_probable_sales=deck_ps_map,
+            deck_realm_rows_by_item=deck_realms_by_item,
+            observed_hours=observed_hours,
             limit=limit,
         )
 

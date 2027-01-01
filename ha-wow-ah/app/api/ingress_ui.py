@@ -26,7 +26,7 @@ from app.security.auth import (
     ensure_same_origin_post,
     sanitize_ingress_base_path,
 )
-from app.security.vault import AgentTokenManager, BlizzardCredentialStore
+from app.security.vault import AgentTokenManager, BlizzardCredentialStore, CompanionTokenManager
 
 APP_DIR = Path(__file__).resolve().parents[1]
 TEMPLATES_DIR = APP_DIR / "templates"
@@ -136,6 +136,7 @@ def create_ingress_app(
     blizzard: BlizzardClient,
     cred_store: BlizzardCredentialStore,
     token_manager: AgentTokenManager,
+    companion_token_manager: CompanionTokenManager | None = None,
 ) -> FastAPI:
     app = FastAPI(title="ha-wow-ah Ingress UI", docs_url=None, redoc_url=None, openapi_url=None)
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -345,7 +346,56 @@ def create_ingress_app(
         return templates.TemplateResponse(
             request,
             "characters.html",
-            _ctx(request, "characters", plans=plans, kp_advice=kp_advice),
+            _ctx(
+                request,
+                "characters",
+                plans=plans,
+                kp_advice=kp_advice,
+                sync_token_prefix=(
+                    companion_token_manager.get_token_prefix() if companion_token_manager else None
+                ),
+                new_sync_token=None,
+                settings=settings,
+            ),
+        )
+
+    @app.post("/characters/sync-token/rotate", response_class=HTMLResponse)
+    async def rotate_companion_sync_token(request: Request) -> HTMLResponse:
+        if companion_token_manager is None:
+            raise HTTPException(
+                status_code=503, detail="Companion upload token manager unavailable"
+            )
+        plaintext = companion_token_manager.rotate_token()
+        plans = await read_repo.get_character_action_plans()
+        kp_advice = await read_repo.get_knowledge_investment_advice()
+        return templates.TemplateResponse(
+            request,
+            "characters.html",
+            _ctx(
+                request,
+                "characters",
+                plans=plans,
+                kp_advice=kp_advice,
+                sync_token_prefix=companion_token_manager.get_token_prefix(),
+                new_sync_token=plaintext,
+                settings=settings,
+                msg=(
+                    "Generated new COMPANION_UPLOAD_TOKEN — copy it now, it will not be shown "
+                    "again."
+                ),
+            ),
+        )
+
+    @app.post("/characters/sync-token/revoke")
+    async def revoke_companion_sync_token(request: Request) -> RedirectResponse:
+        base = sanitize_ingress_base_path(request.headers.get("X-Ingress-Path"))
+        if companion_token_manager is None:
+            return _ingress_redirect(
+                base, "/characters", err="Companion upload token manager unavailable"
+            )
+        companion_token_manager.revoke_token()
+        return _ingress_redirect(
+            base, "/characters", msg="Revoked COMPANION_UPLOAD_TOKEN; automated uploads disabled."
         )
 
     @app.post("/characters/import")

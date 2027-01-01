@@ -24,19 +24,19 @@ _PROFESSION_PLAYBOOKS: dict[str, dict[str, Any]] = {
     "Enchanting": {
         "base_reagent_names": ["Eversinging Dust", "Radiant Shard", "Dawn Crystal"],
         "kp_focus": "Weapon & Armor Enchants + Ingenuity / Concentration efficiency",
-        "patron_tip": "Use NPC Patron Orders for cheap skill-ups + Knowledge Points + Moxie",
+        "patron_tip": "Buy cheapest T1 mats on EU Commodity AH (44%–49% off T2 right now)",
         "fast_steps": [
             (
                 "Train baseline Midnight enchants and craft each once for First-Craft KP "
-                "(+1 KP each)."
+                "(+1 KP each) using T1 dust/shards."
             ),
             (
                 "Buy cheap (<500g) EU AH Formula scrolls listed below for extra First-Craft KP "
                 "+ orange skill-ups."
             ),
             (
-                "Disenchant cheap Midnight BoE greens or buy Eversinging Dust to push past 50+ "
-                "skill via Shattering & basic enchants."
+                "Disenchant cheap Midnight BoE greens/blues or buy T1 Eversinging Dust to push "
+                "past 50+ skill via Shattering & basic enchants."
             ),
             (
                 "Rush Ingenuity & Weapon/Armor Enchant nodes so Concentration crafts drop "
@@ -44,19 +44,19 @@ _PROFESSION_PLAYBOOKS: dict[str, dict[str, Any]] = {
             ),
         ],
         "budget_steps": [
-            "Do only Patron Orders where the NPC supplies Dawn Crystals (near-zero gold burn).",
             "Collect one-time Midnight Enchanting treasures + weekly Treatise + weekly quest.",
+            "Only craft First-Craft bonuses using cheap T1 dust/shards (skip Dawn Crystal crafts).",
             "Park at 50–65 skill and dump Concentration every 4 days on verified T2 enchants.",
         ],
     },
     "Alchemy": {
         "base_reagent_names": ["Sanguithorn", "Mana Lily", "Argentleaf"],
         "kp_focus": "Alchemical Mastery + Flasks & Phials (highest EU raid-night liquidity)",
-        "patron_tip": "Run daily Wild Experimentation / Patron Orders for discoveries + KP",
+        "patron_tip": "Buy T1 herbs on EU Commodity AH (88%–98% cheaper than T2!)",
         "fast_steps": [
             (
-                "Craft trainer potions/flasks once for First-Craft KP, then run Experimentation "
-                "to unlock Flask recipes."
+                "Craft trainer potions/flasks once for First-Craft KP using dirt-cheap T1 herbs, "
+                "then run Experimentation to unlock Flask recipes."
             ),
             "Buy cheap (<500g) AH Recipe scrolls below for fast First-Craft KP without herb burn.",
             (
@@ -66,7 +66,7 @@ _PROFESSION_PLAYBOOKS: dict[str, dict[str, Any]] = {
             "Time T2 Flask sales for Wednesday/Thursday EU raid-night peaks.",
         ],
         "budget_steps": [
-            "Use cheap T1 herbs for daily Experimentation + Patron Orders supplying rare mats.",
+            "Use cheap T1 Sanguithorn / Mana Lily for daily Experimentation & First-Craft KP.",
             "Grab Midnight Alchemy treasures + weekly Treatise before buying expensive mats.",
             "Once Flasks unlock, spend Concentration every 4 days for 2-minute instant-sell gold.",
         ],
@@ -74,10 +74,10 @@ _PROFESSION_PLAYBOOKS: dict[str, dict[str, Any]] = {
     "Jewelcrafting": {
         "base_reagent_names": ["Dusk-Shrouded Stone", "Glimmering Gemdust", "Kaleidoscopic Prism"],
         "kp_focus": "Gem Cutting (broadest T2 market) + Shaping / Concentration efficiency",
-        "patron_tip": "Use Patron Orders for expensive cuts where the NPC provides the raw gems",
+        "patron_tip": "Use cheapest T1 ore/stone/gemdust on EU Commodity AH for First-Craft KP",
         "fast_steps": [
             (
-                "Prospect cheap Midnight ore or buy base gems for First-Craft KP on every "
+                "Prospect cheap T1 Midnight ore or buy T1 base gems for First-Craft KP on every "
                 "trainer cut."
             ),
             "Grab cheap (<500g) AH Design scrolls below for easy First-Craft KP + skill-ups.",
@@ -85,7 +85,7 @@ _PROFESSION_PLAYBOOKS: dict[str, dict[str, Any]] = {
             "Scan Jewelcrafting in-game with HaWowAhCompanion to verify exact slot counts.",
         ],
         "budget_steps": [
-            "Run Patron Orders that supply rare gems + grab weekly Treatise & Midnight treasures.",
+            "Grab weekly Treatise + Midnight JC treasures + cheap T1 First-Craft cuts only.",
             (
                 "Avoid buying expensive (>5k) Design scrolls until verified net profit pays back "
                 "the scroll in <4 weeks."
@@ -592,7 +592,7 @@ def build_next_actions(
                         "steps": [*pb["fast_steps"], scroll_step],
                     },
                     {
-                        "label": "Option B — Zero-Gold Casual Route (Patron Orders + Weekly KP)",
+                        "label": "Option B — Low-Gold Casual Route (T1 First-Crafts + Weekly KP)",
                         "steps": list(pb["budget_steps"]),
                     },
                 ],

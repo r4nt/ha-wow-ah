@@ -20,7 +20,12 @@ from app.db.repositories import IngestorRepository, MarketReadRepository
 from app.ha.supervisor import HASupervisorClient
 from app.ingestion.state_store import ActiveAuctionStateStore
 from app.scheduler.runner import MarketSyncOrchestrator
-from app.security.vault import AgentTokenManager, BlizzardCredentialStore, SecretVault
+from app.security.vault import (
+    AgentTokenManager,
+    BlizzardCredentialStore,
+    CompanionTokenManager,
+    SecretVault,
+)
 
 
 class _ManagedUvicornServer(uvicorn.Server):
@@ -44,6 +49,7 @@ async def run_services() -> None:
 
     vault = SecretVault(settings.vault_dir)
     token_manager = AgentTokenManager(vault.scoped(AgentTokenManager.NAMESPACE))
+    companion_token_manager = CompanionTokenManager(vault.scoped(CompanionTokenManager.NAMESPACE))
     cred_store = BlizzardCredentialStore(vault.scoped(BlizzardCredentialStore.NAMESPACE))
     state_store = ActiveAuctionStateStore(settings.state_dir / "active_auctions.sqlite")
 
@@ -79,10 +85,13 @@ async def run_services() -> None:
         blizzard=blizzard,
         cred_store=cred_store,
         token_manager=token_manager,
+        companion_token_manager=companion_token_manager,
     )
     agent_app = create_agent_app(
         read_repo=agent_read_repo,
         token_manager=token_manager,
+        ingestor_repo=ingestor_repo,
+        companion_token_manager=companion_token_manager,
     )
 
     ingress_server = _ManagedUvicornServer(

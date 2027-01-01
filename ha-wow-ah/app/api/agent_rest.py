@@ -6,14 +6,15 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.agent_mcp import build_agent_mcp_server
-from app.db.repositories import MarketReadRepository
+from app.characters.lua_parser import MAX_LUA_BYTES, LuaParseError, parse_companion_db
+from app.db.repositories import IngestorRepository, MarketReadRepository
 from app.security.auth import AgentBearerAuthMiddleware
-from app.security.vault import AgentTokenManager
+from app.security.vault import AgentTokenManager, CompanionTokenManager
 
 
 class _McpPathNormalizer:
@@ -32,6 +33,8 @@ def create_agent_app(
     *,
     read_repo: MarketReadRepository,
     token_manager: AgentTokenManager,
+    ingestor_repo: IngestorRepository | None = None,
+    companion_token_manager: CompanionTokenManager | None = None,
 ) -> FastAPI:
     mcp_server = build_agent_mcp_server(read_repo)
     mcp_asgi = mcp_server.streamable_http_app(
@@ -53,7 +56,11 @@ def create_agent_app(
         openapi_url="/api/v1/openapi.json",
         lifespan=lifespan,
     )
-    app.add_middleware(AgentBearerAuthMiddleware, token_manager=token_manager)
+    app.add_middleware(
+        AgentBearerAuthMiddleware,
+        token_manager=token_manager,
+        companion_token_manager=companion_token_manager,
+    )
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -199,6 +206,24 @@ def create_agent_app(
         include_ru_realms: bool = Query(default=False),
     ) -> dict[str, Any]:
         return await read_repo.get_next_actions(days=days, include_ru_realms=include_ru_realms)
+
+    @app.post("/api/v1/companion/import")
+    async def companion_import(
+        lua_file: UploadFile = File(...),  # noqa: B008
+    ) -> dict[str, Any]:
+        """Dedicated write-only SavedVariables import (authenticated strictly via
+        COMPANION_UPLOAD_TOKEN; read-only AGENT_TOKEN is rejected by middleware)."""
+        if ingestor_repo is None:
+            raise HTTPException(status_code=503, detail="Companion import is not enabled")
+        raw_bytes = await lua_file.read(MAX_LUA_BYTES + 1)
+        if len(raw_bytes) > MAX_LUA_BYTES:
+            raise HTTPException(status_code=413, detail="Uploaded file exceeds 25 MiB limit")
+        try:
+            chars = parse_companion_db(raw_bytes.decode("utf-8", errors="replace"))
+            stats = await ingestor_repo.import_companion_characters(chars)
+        except LuaParseError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid Lua file: {exc}") from exc
+        return {"status": "ok", **stats}
 
     app.mount("/", _McpPathNormalizer(mcp_asgi))
     return app

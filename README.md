@@ -48,6 +48,9 @@ Most WoW AH tools compress prices into single-point averages (`DBMarket`) that a
    On boot, `ha-wow-ah` locks down `PUBLIC` access, applies SQL migrations, upgrades the 3 time-series tables to **7-day TimescaleDB hypertables** with **3-day columnar compression** (`segmentby = item_id`), configures native chunk-drop retention, creates the exact `cagg_commodity_daily_evidence` continuous aggregate (falling back cleanly to plain PostgreSQL views/DELETE if TimescaleDB is absent), and grants strictly read-only `SELECT` privileges to `ha_wow_ah_agent_api`.
 2. **Install the App** in Home Assistant using this repository (`repository.yaml`), enter your DB host/passwords in Add-on Configuration, and start the app.
 3. **Connect Battle.net EU API** in the **Setup & Sync** tab of the Ingress UI (Client ID & Secret from `develop.battle.net`, stored Fernet-encrypted in `/data/vault`).
+4. **Install the WoW Companion Addon & Auto-Sync on Your Gaming PC:**
+   - Generate a dedicated write-only `COMPANION_UPLOAD_TOKEN` (`haw_sync_...`) on the **Characters & KP** tab.
+   - Follow [docs/gaming-pc-agent-setup.md](docs/gaming-pc-agent-setup.md) (or simply point an AI agent on your gaming PC at this repo — see [AGENTS.md](AGENTS.md)) to install `HaWowAhCompanion` and register `scripts/sync_savedvars.py --watch` as a background service.
 
 ---
 

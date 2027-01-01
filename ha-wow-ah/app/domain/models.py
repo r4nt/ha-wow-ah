@@ -193,13 +193,26 @@ class Opportunity(BaseModel):
             label = "2m craft (4d cd)"
             sell_days = 1.0
         elif self.strategy == StrategyKind.HARD_FLOOR:
-            if self.details.get("realm_name"):
+            ftype = str(self.details.get("floor_type") or "")
+            if ftype == "darkmoon_deck_assembly":
+                raw_days = self.details.get("expected_batch_sell_days") or self.details.get(
+                    "expected_days_to_sell_littles_law"
+                )
+                sell_days = round(float(raw_days), 1) if raw_days is not None else 7.0
+                base_mins = 4.0
+                label = "4m buy 8 cards + assemble"
+            elif ftype in ("deterministic_transform", "guaranteed_conversion"):
+                base_mins = 2.0
+                label = "2m buy + 1-click combine"
+                sell_days = 1.0
+            elif self.details.get("realm_name"):
                 base_mins = 5.0
                 label = "5m realm buy + vendor"
+                sell_days = 0.0
             else:
                 base_mins = 2.0
                 label = "2m buy + vendor/craft"
-            sell_days = 0.0
+                sell_days = 0.0
         elif self.strategy == StrategyKind.COMMODITY_CYCLE:
             base_mins = 3.0
             label = "3m dip-buy + peak post"
@@ -226,7 +239,7 @@ class Opportunity(BaseModel):
 
         # Account for 48h repost cycles (~0.5m each) whenever expected sell time > 2 days
         repost_mins = 0.0
-        if sell_days is not None and sell_days > 2.0 and self.strategy != StrategyKind.HARD_FLOOR:
+        if sell_days is not None and sell_days > 2.0:
             repost_cycles = int((sell_days - 1.0) // 2.0)
             repost_mins = round(repost_cycles * 0.5, 1)
             if repost_mins > 0:

@@ -53,6 +53,11 @@
                   {% if o.details.target_realms %}
                     <span class="badge badge-effort">Sell: {{ o.details.target_realms | map(attribute='realm_name') | list | join(', ') }}</span>
                   {% endif %}
+                {% elif o.details.floor_type == 'darkmoon_deck_assembly' %}
+                  <span class="badge badge-commodity">Buy Cards: EU Commodity</span>
+                  {% if o.details.target_realms %}
+                    <span class="badge badge-realm">Sell Deck: {{ o.details.target_realms | map(attribute='realm_name') | list | join(', ') }}</span>
+                  {% endif %}
                 {% elif o.details.realm_name %}
                   <span class="badge badge-realm">Realm: {{ o.details.realm_name }}</span>
                 {% else %}

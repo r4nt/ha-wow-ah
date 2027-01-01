@@ -8,11 +8,13 @@ from urllib.parse import urlparse
 from fastapi import HTTPException, Request, status
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
+from starlette.types import ASGIApp
 
 from app.config import Settings
-from app.security.vault import AgentTokenManager
+from app.security.vault import AgentTokenManager, CompanionTokenManager
 
 HA_INGRESS_PROXY_IP = "172.30.32.2"
+COMPANION_IMPORT_PATH = "/api/v1/companion/import"
 _SAFE_INGRESS_PATH_RE = re.compile(r"^/[A-Za-z0-9/_\-]+$")
 
 
@@ -37,16 +39,38 @@ def sanitize_ingress_base_path(raw: str | None) -> str:
 
 
 class AgentBearerAuthMiddleware(BaseHTTPMiddleware):
-    """Protects the entire :8180 Agent ASGI app (REST + MCP), allowing only /health unauthed."""
+    """Protects the :8180 ASGI app with strict scope isolation:
+    - /health: unauthenticated health probe
+    - /api/v1/companion/import: ONLY accepts COMPANION_UPLOAD_TOKEN (rejects read-only AGENT_TOKEN)
+    - All other paths (REST + MCP): ONLY accepts read-only AGENT_TOKEN
+    """
 
-    def __init__(self, app, token_manager: AgentTokenManager) -> None:  # type: ignore[no-untyped-def]
+    def __init__(
+        self,
+        app: ASGIApp,
+        token_manager: AgentTokenManager,
+        companion_token_manager: CompanionTokenManager | None = None,
+    ) -> None:
         super().__init__(app)
         self._token_manager = token_manager
+        self._companion_token_manager = companion_token_manager
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         if request.url.path == "/health":
             return await call_next(request)
         token = extract_bearer_token(request.headers.get("Authorization"))
+        if request.url.path == COMPANION_IMPORT_PATH:
+            if (
+                not self._companion_token_manager
+                or not token
+                or not self._companion_token_manager.verify(token)
+            ):
+                return JSONResponse(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    content={"detail": "Valid Bearer COMPANION_UPLOAD_TOKEN required"},
+                )
+            return await call_next(request)
+
         if not token or not self._token_manager.verify(token):
             return JSONResponse(
                 status_code=status.HTTP_401_UNAUTHORIZED,
