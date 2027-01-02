@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import psycopg
+import pytest
 from psycopg import sql
 
 from app.config import Settings
-from app.db.migrate import _configure_timescaledb_or_fallback
+from app.db.migrate import (
+    DatabaseSetupError,
+    _configure_timescaledb_or_fallback,
+    run_migrations,
+)
 
 
 class _FakeResult:
@@ -94,3 +101,34 @@ def test_timescaledb_bootstrap_configures_hypertables_compression_retention_and_
     assert ("wow_ah.commodity_proven_sales", 120) in retention_calls
     assert ("wow_ah.realm_item_eu_hourly", 90) in retention_calls
     assert ("wow_ah.realm_disappearances", 120) in retention_calls
+
+
+def test_migrate_fails_fast_with_copy_paste_sql_when_passwords_blank(tmp_path: Path) -> None:
+    cfg = replace(_dummy_settings(tmp_path), db_ingestor_password="", db_agent_password="")
+    with patch("psycopg.connect") as mock_connect:
+        with pytest.raises(DatabaseSetupError) as exc_info:
+            run_migrations(cfg, max_wait_sec=5.0)
+        mock_connect.assert_not_called()
+
+    msg = str(exc_info.value)
+    assert "db_ingestor_password, db_agent_password" in msg
+    assert "CREATE ROLE ha_wow_ah_ingestor LOGIN CREATEDB" in msg
+    assert "CREATE ROLE ha_wow_ah_agent_api LOGIN" in msg
+    assert "CREATE DATABASE wow_ah OWNER ha_wow_ah_ingestor" in msg
+    assert "CREATE EXTENSION IF NOT EXISTS timescaledb" in msg
+
+
+def test_migrate_fails_fast_without_retrying_on_missing_role_or_bad_password(
+    tmp_path: Path,
+) -> None:
+    cfg = _dummy_settings(tmp_path)
+    err = psycopg.OperationalError('FATAL: role "ha_wow_ah_ingestor" does not exist')
+    with patch("psycopg.connect", side_effect=err) as mock_connect:
+        with pytest.raises(DatabaseSetupError) as exc_info:
+            run_migrations(cfg, max_wait_sec=60.0)
+        # Must fail on the very first attempt instead of sleeping 60s
+        assert mock_connect.call_count == 1
+
+    msg = str(exc_info.value)
+    assert "CREATE ROLE ha_wow_ah_ingestor" in msg
+    assert "pw" not in msg  # never leak configured passwords in logs

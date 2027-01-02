@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import sys
 import time
 from pathlib import Path
 
@@ -26,9 +27,76 @@ _HYPERTABLE_SPECS: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
+class DatabaseSetupError(RuntimeError):
+    """Raised when PostgreSQL configuration/roles/database need one-time operator setup."""
+
+
 def _is_missing_database_error(exc: psycopg.OperationalError) -> bool:
     msg = str(exc).lower()
     return "does not exist" in msg and "database" in msg
+
+
+def _is_auth_or_role_error(exc: psycopg.OperationalError) -> bool:
+    msg = str(exc).lower()
+    return any(
+        needle in msg
+        for needle in (
+            "password authentication failed",
+            "no password supplied",
+            "fe_sendauth",
+            "pg_hba.conf",
+            "role ",
+        )
+    ) and ("does not exist" in msg or "password" in msg or "fe_sendauth" in msg or "pg_hba" in msg)
+
+
+def format_postgres_setup_guide(cfg: Settings, reason: str) -> str:
+    """Return a copy-paste setup guide for Home Assistant add-on logs (never leaks passwords)."""
+    bar = "=" * 78
+    return (
+        f"\n{bar}\n"
+        f"ha-wow-ah PostgreSQL Setup Required\n"
+        f"{bar}\n"
+        f"Problem: {reason}\n\n"
+        f"Target:  {cfg.db_host}:{cfg.db_port} / database '{cfg.db_name}'\n"
+        f"Roles:   ingestor='{cfg.db_ingestor_user}', read-only agent='{cfg.db_agent_user}'\n\n"
+        f"One-time setup on your Home Assistant PostgreSQL / TimescaleDB server:\n\n"
+        f"  1) Connect as the 'postgres' superuser to the 'postgres' database and run:\n\n"
+        f"     CREATE ROLE {cfg.db_ingestor_user} LOGIN CREATEDB PASSWORD '<ingestor_password>';\n"
+        f"     CREATE ROLE {cfg.db_agent_user} LOGIN PASSWORD '<agent_password>';\n"
+        f"     CREATE DATABASE {cfg.db_name} OWNER {cfg.db_ingestor_user};\n\n"
+        f"  2) Connect as 'postgres' to the new '{cfg.db_name}' database and run\n"
+        f"     (optional but recommended for 5x-15x TimescaleDB compression & CAGGs):\n\n"
+        f"     CREATE EXTENSION IF NOT EXISTS timescaledb;\n\n"
+        f"  3) In Home Assistant -> ha-wow-ah -> Configuration:\n"
+        f"     - Set 'db_host' (e.g. '77b2833f-timescaledb' for the Expaso TimescaleDB add-on)\n"
+        f"     - Set 'db_ingestor_password' to <ingestor_password>\n"
+        f"     - Set 'db_agent_password' to <agent_password>\n"
+        f"     - Save and start ha-wow-ah (schema, migrations, hypertables & grants run\n"
+        f"       automatically on first boot).\n"
+        f"{bar}\n"
+    )
+
+
+def _validate_db_config(cfg: Settings) -> None:
+    """Fail fast before connecting if required TCP database settings are blank."""
+    if cfg.db_host.startswith("/"):
+        # Local Unix socket (embedded pgserver dev/test mode)
+        return
+    missing: list[str] = []
+    if not cfg.db_host.strip():
+        missing.append("db_host")
+    if not cfg.db_ingestor_password.strip():
+        missing.append("db_ingestor_password")
+    if not cfg.db_agent_password.strip():
+        missing.append("db_agent_password")
+    if missing:
+        raise DatabaseSetupError(
+            format_postgres_setup_guide(
+                cfg,
+                f"Missing required add-on configuration field(s): {', '.join(missing)}.",
+            )
+        )
 
 
 def _connect_with_retry(
@@ -40,7 +108,7 @@ def _connect_with_retry(
         try:
             return psycopg.connect(dsn, autocommit=autocommit)
         except psycopg.OperationalError as exc:
-            if _is_missing_database_error(exc):
+            if _is_missing_database_error(exc) or _is_auth_or_role_error(exc):
                 raise
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -57,20 +125,37 @@ def _ensure_database_exists(cfg: Settings, *, max_wait_sec: float = 60.0) -> boo
         cfg.db_name,
         cfg.db_ingestor_user,
     )
-    with _connect_with_retry(
-        cfg.ingestor_maintenance_dsn, max_wait_sec=max_wait_sec, autocommit=True
-    ) as maint_conn:
-        try:
-            maint_conn.execute(
-                sql.SQL("CREATE DATABASE {} OWNER {}").format(
-                    sql.Identifier(cfg.db_name),
-                    sql.Identifier(cfg.db_ingestor_user),
+    try:
+        with _connect_with_retry(
+            cfg.ingestor_maintenance_dsn, max_wait_sec=max_wait_sec, autocommit=True
+        ) as maint_conn:
+            try:
+                maint_conn.execute(
+                    sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                        sql.Identifier(cfg.db_name),
+                        sql.Identifier(cfg.db_ingestor_user),
+                    )
                 )
+                logger.info("Created PostgreSQL database %r", cfg.db_name)
+                return True
+            except pg_errors.DuplicateDatabase:
+                return False
+            except pg_errors.InsufficientPrivilege as exc:
+                raise DatabaseSetupError(
+                    format_postgres_setup_guide(
+                        cfg,
+                        f"Database '{cfg.db_name}' does not exist and role "
+                        f"'{cfg.db_ingestor_user}' lacks CREATEDB privilege ({exc}).",
+                    )
+                ) from exc
+    except psycopg.OperationalError as exc:
+        raise DatabaseSetupError(
+            format_postgres_setup_guide(
+                cfg,
+                f"Could not connect to maintenance database 'postgres' to create "
+                f"'{cfg.db_name}': {exc}",
             )
-            logger.info("Created PostgreSQL database %r", cfg.db_name)
-            return True
-        except pg_errors.DuplicateDatabase:
-            return False
+        ) from exc
 
 
 def _connect_or_bootstrap(
@@ -81,12 +166,34 @@ def _connect_or_bootstrap(
             cfg.ingestor_dsn, max_wait_sec=max_wait_sec, autocommit=autocommit
         )
     except psycopg.OperationalError as exc:
-        if not _is_missing_database_error(exc):
-            raise
-        _ensure_database_exists(cfg, max_wait_sec=max_wait_sec)
-        return _connect_with_retry(
-            cfg.ingestor_dsn, max_wait_sec=max_wait_sec, autocommit=autocommit
-        )
+        if _is_missing_database_error(exc):
+            _ensure_database_exists(cfg, max_wait_sec=max_wait_sec)
+            try:
+                return _connect_with_retry(
+                    cfg.ingestor_dsn, max_wait_sec=max_wait_sec, autocommit=autocommit
+                )
+            except psycopg.OperationalError as retry_exc:
+                raise DatabaseSetupError(
+                    format_postgres_setup_guide(
+                        cfg,
+                        f"Created database '{cfg.db_name}' but failed to connect as "
+                        f"'{cfg.db_ingestor_user}': {retry_exc}",
+                    )
+                ) from retry_exc
+        if _is_auth_or_role_error(exc):
+            raise DatabaseSetupError(
+                format_postgres_setup_guide(
+                    cfg,
+                    f"PostgreSQL authentication/role error for '{cfg.db_ingestor_user}': {exc}",
+                )
+            ) from exc
+        raise DatabaseSetupError(
+            format_postgres_setup_guide(
+                cfg,
+                f"Could not reach PostgreSQL at {cfg.db_host}:{cfg.db_port} "
+                f"(is your PostgreSQL/TimescaleDB add-on running and is db_host correct?): {exc}",
+            )
+        ) from exc
 
 
 def _ensure_db_grants_and_schema(conn: psycopg.Connection, cfg: Settings) -> None:
@@ -297,8 +404,12 @@ def _ensure_agent_grants(conn: psycopg.Connection, cfg: Settings) -> None:
         (cfg.db_ingestor_user, cfg.db_agent_user),
     ).fetchone()
     if not role_flags:
-        logger.warning("Agent DB role %r does not exist yet; skipping grants", cfg.db_agent_user)
-        return
+        raise DatabaseSetupError(
+            format_postgres_setup_guide(
+                cfg,
+                f"Read-only agent PostgreSQL role '{cfg.db_agent_user}' does not exist.",
+            )
+        )
     if any(bool(flag) for flag in role_flags):
         raise RuntimeError(f"Refusing over-privileged agent DB role {cfg.db_agent_user!r}")
 
@@ -348,12 +459,27 @@ def _ensure_agent_grants(conn: psycopg.Connection, cfg: Settings) -> None:
         )
 
 
+def _verify_agent_connection(cfg: Settings) -> None:
+    """Confirm the read-only agent DB role can authenticate before starting the web servers."""
+    try:
+        with psycopg.connect(cfg.agent_dsn, autocommit=True) as conn:
+            conn.execute("SELECT 1")
+    except psycopg.OperationalError as exc:
+        raise DatabaseSetupError(
+            format_postgres_setup_guide(
+                cfg,
+                f"Read-only agent role '{cfg.db_agent_user}' failed to authenticate: {exc}",
+            )
+        ) from exc
+
+
 def run_migrations(
     settings: Settings | None = None,
     *,
     max_wait_sec: float = 60.0,
 ) -> list[str]:
     cfg = settings or load_settings()
+    _validate_db_config(cfg)
     sql_files = sorted(MIGRATIONS_DIR.glob("*.sql"))
     applied_now: list[str] = []
 
@@ -405,9 +531,15 @@ def run_migrations(
     ):
         _ensure_agent_grants(conn, cfg)
 
+    _verify_agent_connection(cfg)
+
     return applied_now
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    run_migrations()
+    try:
+        run_migrations()
+    except DatabaseSetupError as exc:
+        sys.stderr.write(f"{exc}\n")
+        sys.exit(1)
