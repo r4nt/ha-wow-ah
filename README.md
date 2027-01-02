@@ -35,8 +35,10 @@ Most WoW AH tools compress prices into single-point averages (`DBMarket`) that a
 
 ## Home Assistant OS Setup
 
-1. **Create only the two least-privilege PostgreSQL roles** on your HA TimescaleDB/PostgreSQL server (see [docs/timescaledb-setup.sql](docs/timescaledb-setup.sql)). Paste this block in your PostgreSQL console as `postgres` — it generates strong 64-char CSPRNG passwords using built-in `gen_random_uuid()` and prints them as `NOTICE` lines:
+1. **Create only the two least-privilege PostgreSQL roles** on your HA TimescaleDB/PostgreSQL server (see [docs/timescaledb-setup.sql](docs/timescaledb-setup.sql)). Paste this block in your PostgreSQL console (`psql` or pgAdmin) as `postgres` — it generates strong 64-char CSPRNG passwords using built-in `gen_random_uuid()` and returns a 2-row table ready to copy-paste back into Home Assistant:
    ```sql
+   CREATE TEMP TABLE IF NOT EXISTS _ha_wow_ah_setup (config_key text, value text);
+   TRUNCATE _ha_wow_ah_setup;
    DO $$
    DECLARE
        ing_pw TEXT := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
@@ -52,10 +54,13 @@ Most WoW AH tools compress prices into single-point averages (`DBMarket`) that a
        ELSE
            EXECUTE format('ALTER ROLE %I LOGIN PASSWORD %L', 'ha_wow_ah_agent_api', agt_pw);
        END IF;
-       RAISE NOTICE 'Paste into HA ha-wow-ah Configuration:';
-       RAISE NOTICE '  db_ingestor_password: %', ing_pw;
-       RAISE NOTICE '  db_agent_password:    %', agt_pw;
+       INSERT INTO _ha_wow_ah_setup VALUES
+           ('db_ingestor_password', ing_pw),
+           ('db_agent_password', agt_pw);
+       RAISE NOTICE 'db_ingestor_password: %', ing_pw;
+       RAISE NOTICE 'db_agent_password:    %', agt_pw;
    END $$;
+   SELECT config_key, value FROM _ha_wow_ah_setup;
    ```
    On first boot, `ha-wow-ah` automatically creates the `wow_ah` database, locks down `PUBLIC` access, applies SQL migrations, upgrades the 4 time-series tables to **7-day TimescaleDB hypertables** with **3-day columnar compression** (`segmentby = item_id`), configures native chunk-drop retention, creates `cagg_commodity_daily_evidence` (when `timescaledb` is enabled in `wow_ah`, falling back cleanly to a plain PostgreSQL view otherwise), and grants strictly read-only `SELECT` privileges to `ha_wow_ah_agent_api`.
 2. **Install the App** in Home Assistant using this repository (`repository.yaml`), enter your DB host/passwords in Add-on Configuration, and start the app.

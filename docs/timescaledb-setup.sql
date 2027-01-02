@@ -5,10 +5,12 @@
 -- schema, applies all SQL migrations, grants strictly read-only SELECT access to
 -- 'ha_wow_ah_agent_api', and configures TimescaleDB hypertables/compression if enabled.
 --
--- Step 1: Connect as superuser 'postgres' and run this block. It generates two 64-char
--- CSPRNG passwords using built-in PostgreSQL 13+ gen_random_uuid() (no extensions needed)
--- and prints them as NOTICE lines to paste into ha-wow-ah's Home Assistant Configuration:
+-- Connect as superuser 'postgres' (in psql or pgAdmin) and paste this block. It generates
+-- two 64-char CSPRNG passwords using built-in PostgreSQL 13+ gen_random_uuid() and prints
+-- a 2-row results table ready to copy-paste back into ha-wow-ah's Home Assistant Configuration:
 
+CREATE TEMP TABLE IF NOT EXISTS _ha_wow_ah_setup (config_key text, value text);
+TRUNCATE _ha_wow_ah_setup;
 DO $$
 DECLARE
     ing_pw TEXT := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
@@ -24,10 +26,13 @@ BEGIN
     ELSE
         EXECUTE format('ALTER ROLE %I LOGIN PASSWORD %L', 'ha_wow_ah_agent_api', agt_pw);
     END IF;
-    RAISE NOTICE 'Paste into HA ha-wow-ah Configuration:';
-    RAISE NOTICE '  db_ingestor_password: %', ing_pw;
-    RAISE NOTICE '  db_agent_password:    %', agt_pw;
+    INSERT INTO _ha_wow_ah_setup VALUES
+        ('db_ingestor_password', ing_pw),
+        ('db_agent_password', agt_pw);
+    RAISE NOTICE 'db_ingestor_password: %', ing_pw;
+    RAISE NOTICE 'db_agent_password:    %', agt_pw;
 END $$;
+SELECT config_key, value FROM _ha_wow_ah_setup;
 
 -- Optional (recommended for 5x-15x TimescaleDB columnar compression & daily CAGG):
 -- After first boot creates 'wow_ah', either add 'wow_ah' to the Expaso TimescaleDB add-on's

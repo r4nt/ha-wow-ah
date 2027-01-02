@@ -116,7 +116,8 @@ def test_migrate_fails_fast_with_copy_paste_sql_when_passwords_blank(tmp_path: P
     assert "CREATE ROLE %I LOGIN CREATEDB PASSWORD %L" in msg
     assert "ha_wow_ah_ingestor" in msg
     assert "ha_wow_ah_agent_api" in msg
-    assert "RAISE NOTICE '  db_ingestor_password: %', ing_pw;" in msg
+    assert "SELECT config_key, value FROM _ha_wow_ah_setup;" in msg
+    assert "RAISE NOTICE 'db_ingestor_password: %', ing_pw;" in msg
     assert "CREATE EXTENSION IF NOT EXISTS timescaledb" in msg
 
 
