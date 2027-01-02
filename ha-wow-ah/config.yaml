@@ -1,5 +1,5 @@
 name: ha-wow-ah
-version: "0.1.0"
+version: "0.1.1"
 slug: ha-wow-ah
 description: Statistically rigorous World of Warcraft EU Auction House ingestion and casual gold-making analyzer on PostgreSQL with Ingress UI and Agent REST/MCP API.
 url: https://github.com/r4nt/ha-wow-ah
@@ -14,9 +14,10 @@ ingress_port: 8109
 panel_icon: mdi:gold
 panel_title: WoW AH
 homeassistant_api: true
-# NOTE: No host 'ports:' are published intentionally.
-# The Agent REST/MCP API listens only on internal container port 8180,
-# reachable solely over the internal hassio Docker network with AGENT_TOKEN.
+ports:
+  8180/tcp: 8180
+ports_description:
+  8180/tcp: Scoped Companion SavedVariables upload & Agent REST/MCP API (Bearer token required)
 options:
   db_host: "77b2833f-timescaledb"
   db_port: 5432

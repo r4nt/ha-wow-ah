@@ -1,5 +1,8 @@
-ARG BUILD_FROM=python:3.12-slim-bookworm
-FROM ${BUILD_FROM}
+FROM docker.io/library/python:3.12-slim-bookworm
+
+LABEL org.opencontainers.image.title="ha-wow-ah" \
+      org.opencontainers.image.description="Statistically rigorous WoW EU Auction House ingestion & casual gold-making Home Assistant App" \
+      org.opencontainers.image.source="https://github.com/r4nt/ha-wow-ah"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
