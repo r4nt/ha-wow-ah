@@ -112,9 +112,11 @@ def test_migrate_fails_fast_with_copy_paste_sql_when_passwords_blank(tmp_path: P
 
     msg = str(exc_info.value)
     assert "db_ingestor_password, db_agent_password" in msg
-    assert "CREATE ROLE ha_wow_ah_ingestor LOGIN CREATEDB" in msg
-    assert "CREATE ROLE ha_wow_ah_agent_api LOGIN" in msg
-    assert "CREATE DATABASE wow_ah OWNER ha_wow_ah_ingestor" in msg
+    assert "gen_random_uuid()" in msg
+    assert "CREATE ROLE %I LOGIN CREATEDB PASSWORD %L" in msg
+    assert "ha_wow_ah_ingestor" in msg
+    assert "ha_wow_ah_agent_api" in msg
+    assert "RAISE NOTICE '  db_ingestor_password: %', ing_pw;" in msg
     assert "CREATE EXTENSION IF NOT EXISTS timescaledb" in msg
 
 
@@ -130,5 +132,6 @@ def test_migrate_fails_fast_without_retrying_on_missing_role_or_bad_password(
         assert mock_connect.call_count == 1
 
     msg = str(exc_info.value)
-    assert "CREATE ROLE ha_wow_ah_ingestor" in msg
-    assert "pw" not in msg  # never leak configured passwords in logs
+    assert "gen_random_uuid()" in msg
+    assert "ha_wow_ah_ingestor" in msg
+    assert "pw2" not in msg  # never leak configured passwords in logs

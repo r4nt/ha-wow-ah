@@ -35,17 +35,29 @@ Most WoW AH tools compress prices into single-point averages (`DBMarket`) that a
 
 ## Home Assistant OS Setup
 
-1. **Create two least-privilege PostgreSQL roles & enable TimescaleDB** on your HA TimescaleDB/PostgreSQL server (see [docs/timescaledb-setup.sql](docs/timescaledb-setup.sql)):
+1. **Create only the two least-privilege PostgreSQL roles** on your HA TimescaleDB/PostgreSQL server (see [docs/timescaledb-setup.sql](docs/timescaledb-setup.sql)). Paste this block in your PostgreSQL console as `postgres` — it generates strong 64-char CSPRNG passwords using built-in `gen_random_uuid()` and prints them as `NOTICE` lines:
    ```sql
-   -- Connected to 'postgres' as superuser:
-   CREATE ROLE ha_wow_ah_ingestor LOGIN CREATEDB PASSWORD 'change_me_ingestor';
-   CREATE ROLE ha_wow_ah_agent_api LOGIN PASSWORD 'change_me_agent';
-   CREATE DATABASE wow_ah OWNER ha_wow_ah_ingestor;
-
-   -- Connected to 'wow_ah' as superuser (enables 5–15× compression, drop_chunks, & daily CAGG):
-   CREATE EXTENSION IF NOT EXISTS timescaledb;
+   DO $$
+   DECLARE
+       ing_pw TEXT := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+       agt_pw TEXT := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+   BEGIN
+       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ha_wow_ah_ingestor') THEN
+           EXECUTE format('CREATE ROLE %I LOGIN CREATEDB PASSWORD %L', 'ha_wow_ah_ingestor', ing_pw);
+       ELSE
+           EXECUTE format('ALTER ROLE %I LOGIN CREATEDB PASSWORD %L', 'ha_wow_ah_ingestor', ing_pw);
+       END IF;
+       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ha_wow_ah_agent_api') THEN
+           EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L', 'ha_wow_ah_agent_api', agt_pw);
+       ELSE
+           EXECUTE format('ALTER ROLE %I LOGIN PASSWORD %L', 'ha_wow_ah_agent_api', agt_pw);
+       END IF;
+       RAISE NOTICE 'Paste into HA ha-wow-ah Configuration:';
+       RAISE NOTICE '  db_ingestor_password: %', ing_pw;
+       RAISE NOTICE '  db_agent_password:    %', agt_pw;
+   END $$;
    ```
-   On boot, `ha-wow-ah` locks down `PUBLIC` access, applies SQL migrations, upgrades the 3 time-series tables to **7-day TimescaleDB hypertables** with **3-day columnar compression** (`segmentby = item_id`), configures native chunk-drop retention, creates the exact `cagg_commodity_daily_evidence` continuous aggregate (falling back cleanly to plain PostgreSQL views/DELETE if TimescaleDB is absent), and grants strictly read-only `SELECT` privileges to `ha_wow_ah_agent_api`.
+   On first boot, `ha-wow-ah` automatically creates the `wow_ah` database, locks down `PUBLIC` access, applies SQL migrations, upgrades the 4 time-series tables to **7-day TimescaleDB hypertables** with **3-day columnar compression** (`segmentby = item_id`), configures native chunk-drop retention, creates `cagg_commodity_daily_evidence` (when `timescaledb` is enabled in `wow_ah`, falling back cleanly to a plain PostgreSQL view otherwise), and grants strictly read-only `SELECT` privileges to `ha_wow_ah_agent_api`.
 2. **Install the App** in Home Assistant using this repository (`repository.yaml`), enter your DB host/passwords in Add-on Configuration, and start the app.
 3. **Connect Battle.net EU API** in the **Setup & Sync** tab of the Ingress UI (Client ID & Secret from `develop.battle.net`, stored Fernet-encrypted in `/data/vault`).
 4. **Install the WoW Companion Addon & Auto-Sync on Your Gaming PC:**

@@ -53,29 +53,62 @@ def _is_auth_or_role_error(exc: psycopg.OperationalError) -> bool:
 def format_postgres_setup_guide(cfg: Settings, reason: str) -> str:
     """Return a copy-paste setup guide for Home Assistant add-on logs (never leaks passwords)."""
     bar = "=" * 78
-    return (
-        f"\n{bar}\n"
-        f"ha-wow-ah PostgreSQL Setup Required\n"
-        f"{bar}\n"
-        f"Problem: {reason}\n\n"
-        f"Target:  {cfg.db_host}:{cfg.db_port} / database '{cfg.db_name}'\n"
-        f"Roles:   ingestor='{cfg.db_ingestor_user}', read-only agent='{cfg.db_agent_user}'\n\n"
-        f"One-time setup on your Home Assistant PostgreSQL / TimescaleDB server:\n\n"
-        f"  1) Connect as the 'postgres' superuser to the 'postgres' database and run:\n\n"
-        f"     CREATE ROLE {cfg.db_ingestor_user} LOGIN CREATEDB PASSWORD '<ingestor_password>';\n"
-        f"     CREATE ROLE {cfg.db_agent_user} LOGIN PASSWORD '<agent_password>';\n"
-        f"     CREATE DATABASE {cfg.db_name} OWNER {cfg.db_ingestor_user};\n\n"
-        f"  2) Connect as 'postgres' to the new '{cfg.db_name}' database and run\n"
-        f"     (optional but recommended for 5x-15x TimescaleDB compression & CAGGs):\n\n"
-        f"     CREATE EXTENSION IF NOT EXISTS timescaledb;\n\n"
-        f"  3) In Home Assistant -> ha-wow-ah -> Configuration:\n"
-        f"     - Set 'db_host' (e.g. '77b2833f-timescaledb' for the Expaso TimescaleDB add-on)\n"
-        f"     - Set 'db_ingestor_password' to <ingestor_password>\n"
-        f"     - Set 'db_agent_password' to <agent_password>\n"
-        f"     - Save and start ha-wow-ah (schema, migrations, hypertables & grants run\n"
-        f"       automatically on first boot).\n"
-        f"{bar}\n"
-    )
+    ing = cfg.db_ingestor_user.replace("'", "''")
+    agt = cfg.db_agent_user.replace("'", "''")
+    lines = [
+        "",
+        bar,
+        "ha-wow-ah PostgreSQL Setup Required",
+        bar,
+        f"Problem: {reason}",
+        "",
+        f"Target:  {cfg.db_host}:{cfg.db_port} / database '{cfg.db_name}'",
+        f"Roles:   ingestor='{cfg.db_ingestor_user}', read-only agent='{cfg.db_agent_user}'",
+        "",
+        "You ONLY need to create the two PostgreSQL roles — ha-wow-ah automatically",
+        f"creates database '{cfg.db_name}', schema, tables, indexes, & read-only grants.",
+        "",
+        "  1) Open your PostgreSQL console (as superuser 'postgres') and paste this",
+        "     block to create both roles with CSPRNG-generated strong passwords:",
+        "",
+        "     DO $$",
+        "     DECLARE",
+        "         ing_pw TEXT := replace("
+        "gen_random_uuid()::text || gen_random_uuid()::text, '-', '');",
+        "         agt_pw TEXT := replace("
+        "gen_random_uuid()::text || gen_random_uuid()::text, '-', '');",
+        "     BEGIN",
+        f"         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{ing}') THEN",  # noqa: S608
+        "             EXECUTE format("
+        f"'CREATE ROLE %I LOGIN CREATEDB PASSWORD %L', '{ing}', ing_pw);",
+        "         ELSE",
+        "             EXECUTE format("
+        f"'ALTER ROLE %I LOGIN CREATEDB PASSWORD %L', '{ing}', ing_pw);",
+        "         END IF;",
+        f"         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{agt}') THEN",  # noqa: S608
+        f"             EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L', '{agt}', agt_pw);",
+        "         ELSE",
+        f"             EXECUTE format('ALTER ROLE %I LOGIN PASSWORD %L', '{agt}', agt_pw);",
+        "         END IF;",
+        "         RAISE NOTICE 'Paste into HA ha-wow-ah Configuration:';",
+        "         RAISE NOTICE '  db_ingestor_password: %', ing_pw;",
+        "         RAISE NOTICE '  db_agent_password:    %', agt_pw;",
+        "     END $$;",
+        "",
+        "  2) Copy the two NOTICE passwords into Home Assistant -> ha-wow-ah -> Configuration:",
+        f"     - db_host:              {cfg.db_host}",
+        "     - db_ingestor_password: <ing_pw from NOTICE>",
+        "     - db_agent_password:    <agt_pw from NOTICE>",
+        "     Save and start ha-wow-ah — everything else is fully automated!",
+        "",
+        "  (Optional: to enable 5x-15x TimescaleDB compression after first boot, run",
+        f"   `CREATE EXTENSION IF NOT EXISTS timescaledb;` once in '{cfg.db_name}' as",
+        f"   'postgres' and restart ha-wow-ah, or add '{cfg.db_name}' to your TimescaleDB",
+        "   add-on's 'timescaledb_databases' option.)",
+        bar,
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def _validate_db_config(cfg: Settings) -> None:
@@ -237,6 +270,18 @@ def _configure_timescaledb_or_fallback(cfg: Settings, *, max_wait_sec: float = 6
     """
     with _connect_with_retry(cfg.ingestor_dsn, max_wait_sec=max_wait_sec, autocommit=True) as conn:
         ext = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'").fetchone()
+        if not ext:
+            try:
+                conn.execute("CREATE EXTENSION IF NOT EXISTS timescaledb")
+                ext = conn.execute(
+                    "SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'"
+                ).fetchone()
+            except (
+                pg_errors.InsufficientPrivilege,
+                pg_errors.UndefinedFile,
+                pg_errors.FeatureNotSupported,
+            ):
+                ext = None
         if not ext:
             conn.execute(
                 """
